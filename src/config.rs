@@ -416,6 +416,39 @@ impl AuditConfig {
     }
 }
 
+/// rbw-agent's virtual OpenPGP cards, one per GPG key of the vault, which
+/// GnuPG uses through pcscd and vsmartcard's `vpcd` reader (`docs/gpg.md`).
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, Default, PartialEq, Eq,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct GpgCardConfig {
+    /// Whether rbw-agent offers the cards.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enable: bool,
+    /// The TCP port of vpcd's first slot (`CHANNELID` in pcscd's
+    /// `reader.conf`); card `i` is on `port + i`, on 127.0.0.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// How many cards (vpcd slots) to offer; two per vpcd reader.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cards: Option<u8>,
+}
+
+impl GpgCardConfig {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port.unwrap_or(crate::openpgp_card::DEFAULT_PORT)
+    }
+
+    pub fn cards(&self) -> u8 {
+        self.cards.unwrap_or(2)
+    }
+}
+
 /// Which SSH keys rbw-agent's ssh agent offers and signs with.
 ///
 /// Every selector is an allowlist: with none set, every SSH key item
@@ -434,9 +467,9 @@ pub struct SshAgentConfig {
     /// folder is served.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<String>,
-    /// A custom field name; a key whose field of that name is explicitly
-    /// true (`true`, `yes`, `1`, `on`) is served. Any other value, a
-    /// missing field or one that fails to decrypt leaves the key out.
+    /// A custom field name; a key whose field of that name is exactly
+    /// `true` is served. Any other value, a missing field or one that fails
+    /// to decrypt leaves the key out.
     /// Deprecated: the item field [`SSH_AGENT_PRESENT_FIELD`] does this
     /// without config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -474,12 +507,9 @@ impl SshAgentConfig {
     }
 
     /// Whether a value of the `field` custom field selects its item: only
-    /// an explicit true does.
+    /// exactly `true` does (what a checked Bitwarden boolean field holds).
     pub fn field_value_selects(value: &str) -> bool {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "true" | "yes" | "1" | "on"
-        )
+        value.trim() == "true"
     }
 
     /// A value of the item setting [`SSH_AGENT_PRESENT_FIELD`]: exactly
@@ -1220,6 +1250,9 @@ pub struct Config {
     // Which SSH keys the agent's ssh agent serves; see `SshAgentConfig`.
     #[serde(default, skip_serializing_if = "SshAgentConfig::is_default")]
     pub ssh_agent: SshAgentConfig,
+    // rbw-agent's virtual OpenPGP cards; see `GpgCardConfig`.
+    #[serde(default, skip_serializing_if = "GpgCardConfig::is_default")]
+    pub gpg_card: GpgCardConfig,
     #[serde(default)]
     pub pinentry: PinentryConfig,
     #[serde(default, skip_serializing_if = "UnlockUi::is_auto")]
@@ -1370,6 +1403,11 @@ pub struct FeaturesConfig {
     /// Keyguard's `keyguard.environment`).
     #[serde(default = "default_feature")]
     pub environment: bool,
+    /// Follow references: `<field>.ref` of one of rbw's fields gives its
+    /// value as `#field` (a custom field of the same item) or
+    /// `ITEM#field` (of another item).
+    #[serde(default = "default_feature")]
+    pub field_refs: bool,
     /// Keyguard's custom fields: all of them, or one by one.
     #[serde(default)]
     pub keyguard_compat: KeyguardCompatConfig,
@@ -1469,6 +1507,7 @@ impl Default for FeaturesConfig {
             passkey_prf: true,
             gpg_key: true,
             environment: true,
+            field_refs: true,
             keyguard_compat: KeyguardCompatConfig::default(),
         }
     }
@@ -2710,10 +2749,13 @@ mod test {
     #[test]
     fn ssh_agent_field_needs_explicit_true() {
         use super::SshAgentConfig;
-        for value in ["true", "TRUE", " yes ", "1", "on"] {
+        for value in ["true", " true "] {
             assert!(SshAgentConfig::field_value_selects(value), "{value}");
         }
-        for value in ["", "false", "no", "0", "off", "n", "disabled", "y"] {
+        for value in [
+            "", "false", "no", "0", "off", "n", "disabled", "y", "TRUE",
+            "True", "yes", "1", "on",
+        ] {
             assert!(!SshAgentConfig::field_value_selects(value), "{value}");
         }
     }

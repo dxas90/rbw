@@ -32,6 +32,10 @@ The main sections are:
   names with `*`/`?` wildcards, or ids), `folders` (folder names) and
   `field` (a custom field that must be explicitly true). With none set, every
   key is served. See [SSH agent](ssh-agent.md).
+* `gpgCard`: `enable` offers the vault's GPG keys to GnuPG as virtual
+  OpenPGP smartcards through pcscd's vpcd reader; `port` is the first port
+  (default 35963), `cards` how many cards (default 2). Read when rbw-agent
+  starts. See [GPG keys as smartcards](gpg.md).
 * `pinentry`: `command` selects the pinentry executable and `timeout` sets
   its input timeout.
 * `tui`: `lockTimeout` controls inactivity locking and `keys` contains
@@ -145,6 +149,7 @@ features:
   passkeyPrf: true
   gpgKey: true
   environment: true
+  fieldRefs: true
   keyguardCompat:
     enabled: true
     links: true
@@ -170,6 +175,7 @@ features:
 | `passkeyPrf` | `true` | The PRF secrets of passkeys (`dev.pschmitt.rbw.passkey.prf`) are ignored. Keyguard's field of the same kind too. |
 | `gpgKey` | `true` | A GPG key in a secure note (`dev.pschmitt.rbw.gpg.*`) is ignored. Keyguard's field of the same kind too. |
 | `environment` | `true` | An environment in a secure note (`dev.pschmitt.rbw.environment`) is ignored. Keyguard's field of the same kind too. |
+| `fieldRefs` | `true` | References are not followed: a `<field>.ref` field ([Special custom fields](special-custom-fields.md#references)) is a plain custom field, and `rbw edit --ref` refuses. |
 | `keyguardCompat.enabled` | `true` | None of Keyguard's fields is honoured or written, whatever the other `keyguardCompat` keys say. |
 | `keyguardCompat.links` | `true` | Keyguard's item links, `keyguard.link.N`, are ignored and not written; rbw's own links still work. |
 | `keyguardCompat.tags` | `true` | Keyguard's `Tag` is ignored and not written; rbw's own field still works. |

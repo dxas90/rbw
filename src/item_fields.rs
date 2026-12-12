@@ -15,6 +15,7 @@
 //! SHA-256 of the whole value. A group that does not decode (a part
 //! missing, a wrong hash) is not data: its fields stay plain fields.
 
+use anyhow::Context as _;
 use sha2::Digest as _;
 
 use crate::api::FieldType;
@@ -36,6 +37,9 @@ pub const KEYGUARD_PASSKEY_PRF: &str = "keyguard.passkeys";
 pub const GPG_PRIVATE_KEY: &str = "dev.pschmitt.rbw.gpg.privateKey";
 pub const GPG_PUBLIC_KEY: &str = "dev.pschmitt.rbw.gpg.publicKey";
 pub const GPG_FINGERPRINT: &str = "dev.pschmitt.rbw.gpg.fingerprint";
+/// The passphrase of a protected GPG key, for rbw-agent's gpg-agent.
+/// Keyguard has no such field: its agent takes only unprotected keys.
+pub const GPG_PASSPHRASE: &str = "dev.pschmitt.rbw.gpg.passphrase";
 pub const KEYGUARD_GPG_PRIVATE_KEY: &str = "keyguard.gpg.private_key.armored";
 pub const KEYGUARD_GPG_PUBLIC_KEY: &str = "keyguard.gpg.public_key.armored";
 pub const KEYGUARD_GPG_FINGERPRINT: &str = "keyguard.gpg.fingerprint";
@@ -46,6 +50,152 @@ pub const KEYGUARD_ENVIRONMENT: &str = "keyguard.environment";
 /// bytes become 4,744 characters, below the server's 5,000 (Keyguard's
 /// limit too).
 pub const CHUNK_MAX_BYTES: usize = 3_500;
+
+/// The suffix of a reference field: `<field>.ref` gives the value of one
+/// of rbw's fields (see [`REFERABLE`]) from another field.
+pub const REF_SUFFIX: &str = ".ref";
+
+/// rbw's fields that a `.ref` field may stand in for, with the kind and the
+/// type their value has.
+pub const REFERABLE: [(&str, Kind, FieldType); 6] = [
+    (ICON, Kind::Icon, FieldType::Text),
+    (SSH_CERTIFICATE, Kind::SshCertificate, FieldType::Text),
+    (GPG_PRIVATE_KEY, Kind::GpgKey, FieldType::Hidden),
+    (GPG_PUBLIC_KEY, Kind::GpgKey, FieldType::Text),
+    (GPG_FINGERPRINT, Kind::GpgKey, FieldType::Text),
+    (GPG_PASSPHRASE, Kind::GpgKey, FieldType::Hidden),
+];
+
+/// The field `name` (full or without [`PREFIX`]) stands for, if a `.ref`
+/// field may stand in for it.
+pub fn referable(name: &str) -> Option<&'static str> {
+    let full = if name.starts_with(PREFIX) {
+        name.to_string()
+    } else {
+        format!("{PREFIX}{name}")
+    };
+    REFERABLE
+        .iter()
+        .map(|(base, _, _)| *base)
+        .find(|base| *base == full)
+}
+
+/// Where a reference reads from: `#field` (a custom field of the same
+/// item), `ITEM#field` (a custom field of another item) or `ITEM` (another
+/// item's password).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Reference {
+    Here(String),
+    Item { item: String, field: Option<String> },
+}
+
+impl Reference {
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        match text.split_once('#') {
+            Some(("", field)) if !field.trim().is_empty() => {
+                Some(Self::Here(field.trim().to_string()))
+            }
+            Some((item, field))
+                if !item.trim().is_empty() && !field.trim().is_empty() =>
+            {
+                Some(Self::Item {
+                    item: item.trim().to_string(),
+                    field: Some(field.trim().to_string()),
+                })
+            }
+            None if !text.is_empty()
+                && !text.contains(char::is_whitespace) =>
+            {
+                Some(Self::Item {
+                    item: text.to_string(),
+                    field: None,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for Reference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Here(field) => write!(f, "#{field}"),
+            Self::Item { item, field: None } => write!(f, "{item}"),
+            Self::Item {
+                item,
+                field: Some(field),
+            } => write!(f, "{item}#{field}"),
+        }
+    }
+}
+
+/// What a reference to another item gave: its value, or why there is
+/// none. The callers that can read other items fill this in
+/// ([`foreign_references`]); without it such references stay unresolved.
+pub type Resolved =
+    std::collections::HashMap<Reference, Result<String, String>>;
+
+/// The references of `fields` to other items, for a caller to read
+/// before [`decode_with`].
+pub fn foreign_references(fields: &[Field]) -> Vec<Reference> {
+    let mut references: Vec<Reference> = fields
+        .iter()
+        .filter(|f| {
+            f.ty != FieldType::Linked
+                && f.name
+                    .strip_suffix(REF_SUFFIX)
+                    .and_then(referable)
+                    .is_some()
+        })
+        .filter_map(|f| Reference::parse(&f.value))
+        .filter(|r| matches!(r, Reference::Item { .. }))
+        .collect();
+    references.sort();
+    references.dedup();
+    references
+}
+
+/// What the UIs call the field a reference stands in for (its name
+/// without [`PREFIX`]).
+pub fn reference_label(short: &str) -> &str {
+    match short {
+        "icon" => "Icon",
+        "ssh.certificate" => "SSH certificate",
+        "gpg.privateKey" => "GPG private key",
+        "gpg.publicKey" => "GPG public key",
+        "gpg.fingerprint" => "GPG fingerprint",
+        "gpg.passphrase" => "GPG passphrase",
+        other => other,
+    }
+}
+
+impl FieldReference {
+    /// `→ #field`, with why it gives nothing, for the UIs.
+    pub fn describe(&self) -> String {
+        match (&self.error, self.resolved) {
+            (Some(error), _) => format!("→ {} ({error})", self.reference),
+            (None, true) => format!("→ {}", self.reference),
+            (None, false) => {
+                format!("→ {} (read where it is used)", self.reference)
+            }
+        }
+    }
+}
+
+/// One reference field of an item, for the UIs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FieldReference {
+    /// What it reads from, as written (`#passphrase`, `ITEM#field`).
+    pub reference: String,
+    /// Why it gives no value: a field that is missing, twice there, an
+    /// item that is gone; or that the field has a value of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Whether it was followed here (references to other items are only
+    /// followed where rbw uses the value).
+    pub resolved: bool,
+}
 
 /// The kinds of data, for the switches (`features.*` and
 /// `features.keyguardCompat.*`).
@@ -113,6 +263,7 @@ pub enum ItemType {
 pub struct Switches {
     ours: [bool; 7],
     keyguard: [bool; 7],
+    refs: bool,
 }
 
 impl Default for Switches {
@@ -120,6 +271,7 @@ impl Default for Switches {
         Self {
             ours: [true; 7],
             keyguard: [true; 7],
+            refs: true,
         }
     }
 }
@@ -133,7 +285,13 @@ impl Switches {
                 && features.keyguard_compat.enabled
                 && features.keyguard_compat.item_field(kind);
         }
+        switches.refs = features.field_refs;
         switches
+    }
+
+    /// Whether rbw follows `.ref` fields.
+    pub const fn refs(&self) -> bool {
+        self.refs
     }
 
     fn index(kind: Kind) -> usize {
@@ -151,6 +309,13 @@ impl Switches {
     /// Whether rbw also honours Keyguard's name for `kind`.
     pub fn keyguard(&self, kind: Kind) -> bool {
         self.keyguard[Self::index(kind)]
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn without_refs(mut self) -> Self {
+        self.refs = false;
+        self
     }
 
     #[cfg(test)]
@@ -205,6 +370,8 @@ pub struct GpgKey {
     pub public_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passphrase: Option<String>,
 }
 
 /// The PRF secrets of one passkey, by credential id. The secrets are
@@ -381,6 +548,10 @@ pub struct ItemData {
     /// Where each kind that is set came from, by its `features` key.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub sources: std::collections::BTreeMap<&'static str, Source>,
+    /// The `.ref` fields of the item, by the name of the field they stand
+    /// for (without [`PREFIX`], such as `gpg.passphrase`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub references: std::collections::BTreeMap<String, FieldReference>,
     /// The indexes of the fields that carry it all (rbw's and Keyguard's,
     /// also the ones the other name won over): the UIs show the data
     /// instead of these fields.
@@ -535,8 +706,116 @@ fn decode_group(
     }
 }
 
-/// Reads what `fields` of an item of `item` carry.
+/// Reads what `fields` of an item of `item` carry. References to other
+/// items stay unresolved; see [`decode_with`].
 pub fn decode(
+    fields: &[Field],
+    item: ItemType,
+    switches: Switches,
+) -> ItemData {
+    decode_with(fields, item, switches, &Resolved::new())
+}
+
+/// The value a reference gives: `Ok(None)` when it is to another item that
+/// `resolved` does not have.
+fn follow(
+    fields: &[Field],
+    reference: &Reference,
+    resolved: &Resolved,
+) -> Result<Option<String>, String> {
+    match reference {
+        Reference::Here(name) => {
+            let mut found = fields
+                .iter()
+                .filter(|f| f.ty != FieldType::Linked && f.name == *name);
+            let field =
+                found.next().ok_or_else(|| format!("no field '{name}'"))?;
+            if found.next().is_some() {
+                return Err(format!("more than one field '{name}'"));
+            }
+            Ok(Some(field.value.clone()))
+        }
+        Reference::Item { .. } => resolved
+            .get(reference)
+            .cloned()
+            .map_or(Ok(None), |value| value.map(Some)),
+    }
+}
+
+/// Like [`decode`], with the values of references to other items that
+/// the caller read (`resolved`, by [`foreign_references`]).
+pub fn decode_with(
+    fields: &[Field],
+    item: ItemType,
+    switches: Switches,
+    resolved: &Resolved,
+) -> ItemData {
+    if !switches.refs() {
+        return decode_fields(fields, item, switches);
+    }
+    let mut all = fields.to_vec();
+    // The index of the `.ref` field each stand-in field came from.
+    let mut stand_ins = std::collections::HashMap::new();
+    let mut references = std::collections::BTreeMap::new();
+    let mut ref_indexes = Vec::new();
+    for (index, field) in fields.iter().enumerate() {
+        if field.ty == FieldType::Linked {
+            continue;
+        }
+        let Some((base, kind, ty)) = field
+            .name
+            .strip_suffix(REF_SUFFIX)
+            .and_then(|base| REFERABLE.iter().find(|(b, _, _)| *b == base))
+        else {
+            continue;
+        };
+        if !kind.applies_to(item) || !switches.ours(*kind) {
+            continue;
+        }
+        ref_indexes.push(index);
+        let short = base.strip_prefix(PREFIX).unwrap_or(base).to_string();
+        let mut note = FieldReference {
+            reference: field.value.trim().to_string(),
+            error: None,
+            resolved: false,
+        };
+        if fields.iter().any(|f| in_group(&f.name, base, false)) {
+            note.error = Some("the field has a value of its own".to_string());
+        } else {
+            match Reference::parse(&field.value) {
+                None => {
+                    note.error = Some(
+                        "not a reference (#field, ITEM#field or ITEM)"
+                            .to_string(),
+                    );
+                }
+                Some(reference) => {
+                    match follow(fields, &reference, resolved) {
+                        Ok(Some(value)) => {
+                            note.resolved = true;
+                            stand_ins.insert(all.len(), index);
+                            all.push(Field::new(base, &value, *ty));
+                        }
+                        Ok(None) => {}
+                        Err(error) => note.error = Some(error),
+                    }
+                }
+            }
+        }
+        references.insert(short, note);
+    }
+    let mut data = decode_fields(&all, item, switches);
+    data.fields = data
+        .fields
+        .into_iter()
+        .map(|index| stand_ins.get(&index).copied().unwrap_or(index))
+        .chain(ref_indexes)
+        .collect();
+    data.references = references;
+    data
+}
+
+fn decode_fields(
     fields: &[Field],
     item: ItemType,
     switches: Switches,
@@ -612,7 +891,9 @@ pub fn decode(
     .and_then(|doc| Environment::parse(&doc));
 
     // A GPG key is three values; a group that half decodes is not one.
-    let gpg = |private, public, fingerprint| {
+    // The passphrase field is rbw's own and goes with either group; alone
+    // it is not a key.
+    let gpg = |private, public, fingerprint, passphrase: Option<&str>| {
         let part = |base, ty| -> Result<Option<(String, Vec<usize>)>, ()> {
             let present =
                 fields.iter().any(|f| in_group(&f.name, base, false));
@@ -626,6 +907,10 @@ pub fn decode(
         let private = part(private, hidden).ok()?;
         let public = part(public, text).ok()?;
         let fingerprint = part(fingerprint, text).ok()?;
+        let passphrase = match passphrase {
+            Some(name) => part(name, hidden).ok()?,
+            None => None,
+        };
         let mut indexes = Vec::new();
         let mut take = |part: Option<(String, Vec<usize>)>| {
             part.and_then(|(value, i)| {
@@ -637,6 +922,7 @@ pub fn decode(
             private_key: take(private),
             public_key: take(public),
             fingerprint: take(fingerprint),
+            passphrase: take(passphrase),
         };
         (key.private_key.is_some()
             || key.public_key.is_some()
@@ -646,11 +932,17 @@ pub fn decode(
     data.gpg_key = pick(
         &mut data,
         Kind::GpgKey,
-        gpg(GPG_PRIVATE_KEY, GPG_PUBLIC_KEY, GPG_FINGERPRINT),
+        gpg(
+            GPG_PRIVATE_KEY,
+            GPG_PUBLIC_KEY,
+            GPG_FINGERPRINT,
+            Some(GPG_PASSPHRASE),
+        ),
         gpg(
             KEYGUARD_GPG_PRIVATE_KEY,
             KEYGUARD_GPG_PUBLIC_KEY,
             KEYGUARD_GPG_FINGERPRINT,
+            Some(GPG_PASSPHRASE),
         ),
     )
     .and_then(|json| {
@@ -660,6 +952,7 @@ pub fn decode(
             private_key: text("private_key"),
             public_key: text("public_key"),
             fingerprint: text("fingerprint"),
+            passphrase: text("passphrase"),
         })
     });
 
@@ -806,6 +1099,7 @@ fn carries(field: &Field, kind: Kind, ours: bool) -> bool {
             group(GPG_PRIVATE_KEY, false)
                 || group(GPG_PUBLIC_KEY, false)
                 || name == GPG_FINGERPRINT
+                || name == GPG_PASSPHRASE
         }
         (Kind::GpgKey, false) => {
             group(KEYGUARD_GPG_PRIVATE_KEY, false)
@@ -915,6 +1209,13 @@ fn encode(value: Value<'_>, ours: bool) -> Vec<Field> {
                 text,
                 false,
             );
+            // rbw's own field, written once, with rbw's names (Keyguard
+            // has no such field).
+            if let Some(passphrase) =
+                key.passphrase.as_deref().filter(|p| ours && !p.is_empty())
+            {
+                fields.push(Field::new(GPG_PASSPHRASE, passphrase, hidden));
+            }
             fields
         }
         Value::Environment(document) => document
@@ -927,6 +1228,49 @@ fn encode(value: Value<'_>, ours: bool) -> Vec<Field> {
             })
             .unwrap_or_default(),
     }
+}
+
+/// The fields with `base`'s value given by `reference` (`None` removes the
+/// reference): the `.ref` field replaces a value of its own.
+pub fn set_reference(
+    fields: &[Field],
+    item: ItemType,
+    switches: Switches,
+    base: &str,
+    reference: Option<&Reference>,
+) -> anyhow::Result<Vec<Field>> {
+    let (base, kind, _) = REFERABLE
+        .iter()
+        .find(|(b, _, _)| *b == base)
+        .with_context(|| format!("{base} cannot be a reference"))?;
+    anyhow::ensure!(switches.refs(), "features.fieldRefs is switched off");
+    anyhow::ensure!(
+        kind.applies_to(item),
+        "this item type cannot hold {}",
+        kind.key()
+    );
+    anyhow::ensure!(
+        switches.ours(*kind),
+        "features.{} is switched off",
+        kind.key()
+    );
+    let name = format!("{base}{REF_SUFFIX}");
+    let mut result = Vec::with_capacity(fields.len() + 1);
+    let mut new =
+        reference.map(|r| Field::new(&name, &r.to_string(), FieldType::Text));
+    for field in fields {
+        let old = field.ty != FieldType::Linked
+            && (field.name == name || in_group(&field.name, base, false));
+        if old {
+            if let Some(new) = new.take() {
+                result.push(new);
+            }
+        } else {
+            result.push(field.clone());
+        }
+    }
+    result.extend(new);
+    Ok(result)
 }
 
 /// The fields of an item of `item` with `value` written.
@@ -954,6 +1298,78 @@ pub fn write(
     );
     let keyguard = switches.keyguard(kind)
         && fields.iter().any(|field| carries(field, kind, false));
+    // A `.ref` field stays while the value it gives is the one written (or
+    // there is none: a reference to another item, not followed here); a
+    // value of its own replaces it.
+    let referred: std::collections::HashMap<&str, Option<String>> =
+        if switches.refs() {
+            fields
+                .iter()
+                .filter(|f| f.ty != FieldType::Linked)
+                .filter_map(|f| {
+                    let base = f.name.strip_suffix(REF_SUFFIX)?;
+                    let (base, k, _) =
+                        REFERABLE.iter().find(|(b, _, _)| *b == base)?;
+                    (*k == kind).then(|| {
+                        let value =
+                            Reference::parse(&f.value).and_then(|r| {
+                                follow(fields, &r, &Resolved::new())
+                                    .ok()
+                                    .flatten()
+                            });
+                        (*base, value)
+                    })
+                })
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
+    let keep = |base: &str, new: Option<&str>| {
+        referred.get(base).is_some_and(|value| match (value, new) {
+            (_, None) => true,
+            (Some(value), Some(new)) => value.trim() == new.trim(),
+            (None, Some(_)) => false,
+        })
+    };
+    let mut kept = std::collections::HashSet::new();
+    let owned_gpg;
+    let value = match value {
+        Value::Icon(icon) if keep(ICON, icon) => {
+            kept.insert(ICON);
+            Value::Icon(None)
+        }
+        Value::SshCertificate(c) if keep(SSH_CERTIFICATE, c) => {
+            kept.insert(SSH_CERTIFICATE);
+            Value::SshCertificate(None)
+        }
+        Value::GpgKey(Some(key)) => {
+            let mut key = key.clone();
+            for (base, part) in [
+                (GPG_PRIVATE_KEY, &mut key.private_key),
+                (GPG_PUBLIC_KEY, &mut key.public_key),
+                (GPG_FINGERPRINT, &mut key.fingerprint),
+                (GPG_PASSPHRASE, &mut key.passphrase),
+            ] {
+                if keep(base, part.as_deref()) {
+                    kept.insert(base);
+                    *part = None;
+                }
+            }
+            owned_gpg = key;
+            Value::GpgKey(Some(&owned_gpg))
+        }
+        Value::GpgKey(None) => {
+            kept.extend(referred.keys().copied());
+            value
+        }
+        other => other,
+    };
+    let is_stale_ref = |field: &Field| {
+        field.ty != FieldType::Linked
+            && field.name.strip_suffix(REF_SUFFIX).is_some_and(|base| {
+                referred.contains_key(base) && !kept.contains(base)
+            })
+    };
     let mut result = Vec::with_capacity(fields.len());
     let mut new = Some(
         encode(value, true)
@@ -967,7 +1383,8 @@ pub fn write(
     );
     for field in fields {
         let old = carries(field, kind, true)
-            || (keyguard && carries(field, kind, false));
+            || (keyguard && carries(field, kind, false))
+            || is_stale_ref(field);
         if old {
             if let Some(new) = new.take() {
                 result.extend(new);
@@ -1032,6 +1449,7 @@ mod tests {
             private_key: Some("p".repeat(5000)),
             public_key: Some("pub".into()),
             fingerprint: Some("F".into()),
+            passphrase: Some(" pass phrase ".into()),
         };
         let fields = vec![hidden(KEYGUARD_GPG_PRIVATE_KEY, "old")];
         let written = write(
@@ -1052,10 +1470,27 @@ mod tests {
             .filter(|f| f.name.starts_with("keyguard."))
             .cloned()
             .collect();
+        // The passphrase is only in rbw's own field.
         assert_eq!(
             decode(&theirs, ItemType::SecureNote, Switches::default())
                 .gpg_key,
-            Some(key)
+            Some(GpgKey {
+                passphrase: None,
+                ..key
+            })
+        );
+        // Alone, the passphrase does not hide Keyguard's key.
+        let mut with_passphrase = theirs;
+        with_passphrase.push(hidden(GPG_PASSPHRASE, "pw"));
+        let data = decode(
+            &with_passphrase,
+            ItemType::SecureNote,
+            Switches::default(),
+        );
+        assert_eq!(data.sources["gpgKey"], Source::Keyguard);
+        assert_eq!(
+            data.gpg_key.and_then(|k| k.passphrase).as_deref(),
+            Some("pw")
         );
         assert!(write(
             &fields,
@@ -1201,6 +1636,191 @@ mod tests {
         assert!(decode(&fields, ItemType::SecureNote, Switches::default())
             .gpg_key
             .is_none());
+    }
+
+    #[test]
+    fn references_parse() {
+        assert_eq!(
+            Reference::parse(" #passphrase "),
+            Some(Reference::Here("passphrase".to_string()))
+        );
+        assert_eq!(
+            Reference::parse("abc#user name"),
+            Some(Reference::Item {
+                item: "abc".to_string(),
+                field: Some("user name".to_string()),
+            })
+        );
+        assert_eq!(
+            Reference::parse("abc"),
+            Some(Reference::Item {
+                item: "abc".to_string(),
+                field: None,
+            })
+        );
+        for bad in ["", "#", "abc#", "a b"] {
+            assert_eq!(Reference::parse(bad), None, "{bad}");
+        }
+        assert_eq!(referable("gpg.passphrase"), Some(GPG_PASSPHRASE));
+        assert_eq!(referable(GPG_PASSPHRASE), Some(GPG_PASSPHRASE));
+        assert_eq!(referable("environment"), None);
+    }
+
+    fn gpg_with_reference(reference: &str) -> Vec<Field> {
+        vec![
+            hidden(GPG_PRIVATE_KEY, "KEY"),
+            hidden("passphrase", "secret"),
+            text(&format!("{GPG_PASSPHRASE}{REF_SUFFIX}"), reference),
+        ]
+    }
+
+    #[test]
+    fn a_reference_gives_the_value_of_a_field_of_the_item() {
+        let fields = gpg_with_reference("#passphrase");
+        let data = decode(&fields, ItemType::SecureNote, Switches::default());
+        let gpg = data.gpg_key.as_ref().unwrap();
+        assert_eq!(gpg.passphrase.as_deref(), Some("secret"));
+        // The key and the reference are data; the field it reads is not.
+        assert_eq!(data.fields, [0, 2].into_iter().collect());
+        let note = &data.references["gpg.passphrase"];
+        assert_eq!(note.reference, "#passphrase");
+        assert!(note.resolved && note.error.is_none());
+
+        let off = Switches::default().without_refs();
+        let data = decode(&fields, ItemType::SecureNote, off);
+        assert_eq!(data.gpg_key.unwrap().passphrase, None);
+        assert!(data.references.is_empty());
+
+        let data = decode(
+            &gpg_with_reference("#nope"),
+            ItemType::SecureNote,
+            Switches::default(),
+        );
+        assert_eq!(data.gpg_key.unwrap().passphrase, None);
+        assert_eq!(
+            data.references["gpg.passphrase"].error.as_deref(),
+            Some("no field 'nope'")
+        );
+    }
+
+    #[test]
+    fn a_value_of_its_own_wins_over_a_reference() {
+        let mut fields = gpg_with_reference("#passphrase");
+        fields.push(hidden(GPG_PASSPHRASE, "own"));
+        let data = decode(&fields, ItemType::SecureNote, Switches::default());
+        assert_eq!(data.gpg_key.unwrap().passphrase.as_deref(), Some("own"));
+        assert_eq!(
+            data.references["gpg.passphrase"].error.as_deref(),
+            Some("the field has a value of its own")
+        );
+    }
+
+    #[test]
+    fn references_to_other_items_need_the_caller() {
+        let fields = gpg_with_reference("other#pw");
+        assert_eq!(
+            foreign_references(&fields),
+            [Reference::Item {
+                item: "other".to_string(),
+                field: Some("pw".to_string()),
+            }]
+        );
+        let data = decode(&fields, ItemType::SecureNote, Switches::default());
+        assert_eq!(data.gpg_key.unwrap().passphrase, None);
+        let note = &data.references["gpg.passphrase"];
+        assert!(!note.resolved && note.error.is_none());
+
+        let mut resolved = Resolved::new();
+        resolved.insert(
+            foreign_references(&fields)[0].clone(),
+            Ok("there".to_string()),
+        );
+        let data = decode_with(
+            &fields,
+            ItemType::SecureNote,
+            Switches::default(),
+            &resolved,
+        );
+        assert_eq!(
+            data.gpg_key.unwrap().passphrase.as_deref(),
+            Some("there")
+        );
+    }
+
+    #[test]
+    fn writing_keeps_a_reference_unless_the_value_changes() {
+        let fields = gpg_with_reference("#passphrase");
+        let switches = Switches::default();
+        let mut changed = decode(&fields, ItemType::SecureNote, switches)
+            .gpg_key
+            .unwrap();
+        changed.private_key = Some("NEW".to_string());
+        let written = write(
+            &fields,
+            ItemType::SecureNote,
+            switches,
+            Value::GpgKey(Some(&changed)),
+        )
+        .unwrap();
+        assert!(written.contains(&fields[2]));
+        assert!(!written.iter().any(|f| f.name == GPG_PASSPHRASE));
+        let data = decode(&written, ItemType::SecureNote, switches);
+        assert_eq!(data.gpg_key.unwrap().private_key.as_deref(), Some("NEW"));
+
+        changed.passphrase = Some("typed".to_string());
+        let written = write(
+            &fields,
+            ItemType::SecureNote,
+            switches,
+            Value::GpgKey(Some(&changed)),
+        )
+        .unwrap();
+        assert!(!written.contains(&fields[2]));
+        assert!(written.contains(&hidden(GPG_PASSPHRASE, "typed")));
+    }
+
+    #[test]
+    fn set_reference_replaces_the_value() {
+        let fields = vec![
+            hidden(GPG_PRIVATE_KEY, "KEY"),
+            hidden(GPG_PASSPHRASE, "own"),
+            hidden("passphrase", "secret"),
+        ];
+        let switches = Switches::default();
+        let reference = Reference::parse("#passphrase").unwrap();
+        let written = set_reference(
+            &fields,
+            ItemType::SecureNote,
+            switches,
+            GPG_PASSPHRASE,
+            Some(&reference),
+        )
+        .unwrap();
+        assert_eq!(
+            written,
+            [
+                hidden(GPG_PRIVATE_KEY, "KEY"),
+                text(&format!("{GPG_PASSPHRASE}{REF_SUFFIX}"), "#passphrase"),
+                hidden("passphrase", "secret"),
+            ]
+        );
+        let removed = set_reference(
+            &written,
+            ItemType::SecureNote,
+            switches,
+            GPG_PASSPHRASE,
+            None,
+        )
+        .unwrap();
+        assert_eq!(removed.len(), 2);
+        assert!(set_reference(
+            &fields,
+            ItemType::Login,
+            switches,
+            GPG_PASSPHRASE,
+            Some(&reference),
+        )
+        .is_err());
     }
 
     #[test]

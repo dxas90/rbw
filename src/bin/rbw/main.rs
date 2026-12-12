@@ -450,6 +450,7 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
             "inject",
             "run",
             "env",
+            "gpg",
             "serve",
             "version",
             "purge",
@@ -1558,6 +1559,22 @@ enum Opt {
             help = "Run this command with the environment set"
         )]
         command: Vec<OsString>,
+    },
+
+    #[command(
+        about = "GnuPG with the GPG keys of the vault (virtual OpenPGP cards)",
+        long_about = "GnuPG with the GPG keys of the vault\n\n\
+            With `gpgCard.enable`, rbw-agent offers each GPG key of the \
+            vault (the item data `dev.pschmitt.rbw.gpg.privateKey`, or \
+            Keyguard's `keyguard.gpg.private_key.armored`, of a secure \
+            note) as an OpenPGP smartcard, through pcscd and vsmartcard's \
+            vpcd reader. GnuPG then signs and decrypts with it like with a \
+            key on a YubiKey; the PIN is the master password. See \
+            docs/gpg.md."
+    )]
+    Gpg {
+        #[command(subcommand)]
+        gpg: GpgCommand,
     },
 
     #[command(about = "Run a command with injected values")]
@@ -2861,6 +2878,7 @@ impl Opt {
                 | Self::Inject { .. }
                 | Self::Run { .. }
                 | Self::Env { .. }
+                | Self::Gpg { .. }
                 | Self::Add { .. }
                 | Self::Generate { name: Some(_), .. }
                 | Self::Edit { .. }
@@ -2931,6 +2949,7 @@ impl Opt {
             Self::Inject { .. } => "inject".to_string(),
             Self::Run { .. } => "run".to_string(),
             Self::Env { .. } => "env".to_string(),
+            Self::Gpg { .. } => "gpg".to_string(),
             Self::Add { .. } => "add".to_string(),
             Self::Generate { .. } => "generate".to_string(),
             Self::Edit { .. } => "edit".to_string(),
@@ -4720,6 +4739,24 @@ enum Org {
 }
 
 #[derive(clap::Subcommand, Debug)]
+enum GpgCommand {
+    #[command(
+        about = "Import the public keys of the vault's GPG keys into gpg's \
+            keyring",
+        long_about = "Import the public keys of the vault's GPG keys into \
+            gpg's keyring (of $GNUPGHOME, or gpg's default home), trusted \
+            ultimately like keys gpg made itself. Run `gpg --card-status` \
+            afterwards so that gpg-agent knows which card holds which key."
+    )]
+    Import,
+    #[command(
+        about = "List the virtual OpenPGP cards rbw-agent offers",
+        visible_alias = "ls"
+    )]
+    Cards,
+}
+
+#[derive(clap::Subcommand, Debug)]
 enum Follows {
     #[command(
         about = "List the entries following another one's password",
@@ -6127,6 +6164,10 @@ fn main() {
         .and_then(|status| {
             status.map_or(Ok(()), commands::run_status_result)
         }),
+        Opt::Gpg { gpg } => match gpg {
+            GpgCommand::Import => commands::gpg_import(),
+            GpgCommand::Cards => commands::gpg_cards(),
+        },
         Opt::Run { env_file, command } => commands::run(&env_file, &command)
             .and_then(commands::run_status_result),
         Opt::Add {
@@ -6946,6 +6987,10 @@ fn main() {
                             .replace(
                                 "@RBW_SETTING_VALUES@",
                                 &item_settings::SETTING_VALUES.join(" "),
+                            )
+                            .replace(
+                                "@RBW_REF_VALUES@",
+                                &item_settings::REF_VALUES.join(" "),
                             )
                     );
                 }

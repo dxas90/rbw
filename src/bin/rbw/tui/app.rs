@@ -22,7 +22,10 @@ use super::keymap::{Keymap, TuiAction};
 mod extras;
 #[cfg(test)]
 pub use extras::PasskeyRow;
-pub use extras::{send_row, ItemSettingsView, PasskeyView, SendsView};
+pub use extras::{
+    send_row, ItemSettingRow, ItemSettingsView, PasskeyView, ReferenceRow,
+    SendsView,
+};
 
 // What the event loop should do after a keypress. Everything except spawning
 // an external editor is handled inline (agent round-trips are synchronous and
@@ -131,6 +134,14 @@ pub enum PromptKind {
         view: Box<SendsView>,
         id: String,
         text: bool,
+    },
+    // Set or remove the reference that gives one of rbw's fields of an
+    // item (`base`); back to the item settings at `selected` afterwards.
+    FieldReference {
+        owner: usize,
+        id: String,
+        base: &'static str,
+        selected: usize,
     },
 }
 
@@ -405,6 +416,13 @@ impl Prompt {
 // What `submit_prompt` should carry out, extracted from the prompt's fields so
 // the (immutable) prompt borrow is released before the app mutates itself.
 enum PromptSubmit {
+    FieldReference {
+        owner: usize,
+        id: String,
+        base: &'static str,
+        selected: usize,
+        value: String,
+    },
     Upload {
         owner: usize,
         id: String,
@@ -3132,9 +3150,37 @@ impl App {
                             .collect(),
                     }
                 }
+                PromptKind::FieldReference {
+                    owner,
+                    id,
+                    base,
+                    selected,
+                } => PromptSubmit::FieldReference {
+                    owner: *owner,
+                    id: id.clone(),
+                    base,
+                    selected: *selected,
+                    value: p.value(0),
+                },
             }
         };
         match submit {
+            PromptSubmit::FieldReference {
+                owner,
+                id,
+                base,
+                selected,
+                value,
+            } => {
+                if self.reject_if_read_only()
+                    || self.refuse_if_redacted("changing an item")
+                {
+                    return;
+                }
+                self.submit_field_reference(
+                    owner, &id, base, selected, &value,
+                );
+            }
             PromptSubmit::SendCreate { file, values } => {
                 self.submit_send_create(file, &values);
             }

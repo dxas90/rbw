@@ -447,5 +447,12 @@ use inject::*;
 mod env_cmds;
 pub use env_cmds::*;
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "the command modules share one namespace, as they did in a single file"
+)]
+mod gpg_cmds;
+pub use gpg_cmds::*;
+
 #[cfg(test)]
 mod test;

@@ -95,6 +95,7 @@ complete -f -c rbw -n '__fish_seen_subcommand_from get' -s h -l help -d 'Print h
 # of the item settings, filled in the same way.
 complete -f -c rbw -n '__fish_seen_subcommand_from config; and __fish_seen_subcommand_from get set unset' -a '@RBW_CONFIG_KEYS@'
 complete -f -c rbw -n '__fish_seen_subcommand_from edit' -l setting -r -a '@RBW_SETTING_VALUES@' -d 'Switch one of the item settings'
+complete -f -c rbw -n '__fish_seen_subcommand_from edit' -l ref -r -a '@RBW_REF_VALUES@' -d 'Give one of rbw\'s fields by reference'
 
 # `rbw attachment {get,list,rm}` completions: entry name, and the
 # --attachment id/filename, both resolved live against the vault since

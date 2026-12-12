@@ -45,9 +45,46 @@ impl ItemSettingRow {
     }
 }
 
+// One of rbw's fields that a reference may give (`<field>.ref`), with the
+// reference it has now and why that gives nothing, if it does not.
+pub struct ReferenceRow {
+    pub base: &'static str,
+    pub reference: Option<String>,
+    pub problem: Option<String>,
+}
+
+impl ReferenceRow {
+    fn short(&self) -> &'static str {
+        self.base
+            .strip_prefix(rbw::item_fields::PREFIX)
+            .unwrap_or(self.base)
+    }
+
+    pub fn label(&self) -> &'static str {
+        rbw::item_fields::reference_label(self.short())
+    }
+
+    pub fn line(&self) -> String {
+        let reference = self.reference.as_deref().unwrap_or("(no reference)");
+        let problem = self
+            .problem
+            .as_deref()
+            .map(|p| format!(" ({p})"))
+            .unwrap_or_default();
+        format!("→  {}: {reference}{problem}", self.label())
+    }
+}
+
 pub struct ItemSettingsView {
     pub items: Vec<ItemSettingRow>,
+    pub references: Vec<ReferenceRow>,
     pub selected: usize,
+}
+
+impl ItemSettingsView {
+    pub fn len(&self) -> usize {
+        self.items.len() + self.references.len()
+    }
 }
 
 // The next value of a setting: on and off, or on, off and none for a
@@ -315,15 +352,152 @@ impl App {
                 ItemSettingRow { setting, value }
             })
             .collect();
-        if items.is_empty() {
+        // The fields a reference may give, for this item's type.
+        let switches = rbw::item_fields::Switches::from_features(&features);
+        let item = crate::item_settings::item_type(&detail.data);
+        let data = crate::item_settings::item_data(
+            &detail.fields,
+            &detail.data,
+            &features,
+        );
+        let references: Vec<ReferenceRow> = if switches.refs() {
+            rbw::item_fields::REFERABLE
+                .iter()
+                .filter(|(_, kind, _)| {
+                    kind.applies_to(item) && switches.ours(*kind)
+                })
+                .map(|(base, _, _)| {
+                    let short = base
+                        .strip_prefix(rbw::item_fields::PREFIX)
+                        .unwrap_or(base);
+                    let current = data.references.get(short);
+                    ReferenceRow {
+                        base,
+                        reference: current.map(|r| r.reference.clone()),
+                        problem: current.and_then(|r| r.error.clone()),
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if items.is_empty() && references.is_empty() {
             self.set_status(
                 Level::Info,
                 "no settings for this item (or switched off in features)",
             );
             return;
         }
-        self.mode =
-            Mode::ItemSettings(ItemSettingsView { items, selected: 0 });
+        self.mode = Mode::ItemSettings(ItemSettingsView {
+            items,
+            references,
+            selected: 0,
+        });
+    }
+
+    // Space on a reference row: a prompt for the reference.
+    fn edit_field_reference(&mut self) {
+        let picked = match &self.mode {
+            Mode::ItemSettings(v) => v
+                .selected
+                .checked_sub(v.items.len())
+                .and_then(|i| v.references.get(i))
+                .map(|row| {
+                    (
+                        v.selected,
+                        row.base,
+                        row.label(),
+                        row.reference.clone().unwrap_or_default(),
+                    )
+                }),
+            _ => None,
+        };
+        let Some((selected, base, label, current)) = picked else {
+            return;
+        };
+        let (Some(owner), Some(entry)) =
+            (self.current_owner(), self.current_entry())
+        else {
+            self.set_status(Level::Warn, "nothing selected");
+            return;
+        };
+        self.mode = Mode::Prompt(Prompt {
+            title: format!("{label} by reference"),
+            hint: "#FIELD · ITEM_ID#FIELD · ITEM_ID · empty removes · ⏎ save · esc back",
+            fields: vec![field("Reference", &current, false)],
+            focus: 0,
+            kind: PromptKind::FieldReference {
+                owner,
+                id: entry.id,
+                base,
+                selected,
+            },
+        });
+    }
+
+    // Saves a reference from its prompt, then goes back to the settings.
+    pub(super) fn submit_field_reference(
+        &mut self,
+        owner: usize,
+        id: &str,
+        base: &'static str,
+        selected: usize,
+        value: &str,
+    ) {
+        let reference = if value.trim().is_empty() {
+            None
+        } else if let Some(reference) =
+            rbw::item_fields::Reference::parse(value)
+        {
+            Some(reference)
+        } else {
+            self.set_status(
+                Level::Warn,
+                "not a reference: #FIELD, ITEM_ID#FIELD or ITEM_ID",
+            );
+            return;
+        };
+        let Some(entry) = self.vaults[owner]
+            .db
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .cloned()
+        else {
+            self.mode = Mode::Normal;
+            self.set_status(Level::Error, "item no longer exists");
+            return;
+        };
+        self.ensure_detail();
+        let Some(detail) =
+            self.detail_cache.get(&(owner, id.to_string())).cloned()
+        else {
+            self.set_status(Level::Error, "could not decrypt item");
+            return;
+        };
+        let mut editable = commands::decrypted_to_editable(&detail);
+        let mut edit = crate::item_settings::DataEdit::new(&mut editable);
+        if let Err(e) = edit.set_reference(base, reference.as_ref()) {
+            self.set_status(Level::Error, format!("{e:#}"));
+            return;
+        }
+        edit.finish();
+        match self.persist_editable(owner, &entry, &editable) {
+            Ok(()) => {
+                self.reopen_item_settings(selected);
+                self.set_status(Level::Success, "saved the reference");
+            }
+            Err(e) => self.set_status(Level::Error, format!("{e:#}")),
+        }
+    }
+
+    // The settings popup again, at `selected`.
+    pub(super) fn reopen_item_settings(&mut self, selected: usize) {
+        self.mode = Mode::Normal;
+        self.open_item_settings();
+        if let Mode::ItemSettings(v) = &mut self.mode {
+            v.selected = selected.min(v.len().saturating_sub(1));
+        }
     }
 
     pub(super) fn handle_item_settings(&mut self, key: KeyEvent) {
@@ -341,7 +515,7 @@ impl App {
                     -1
                 };
                 if let Mode::ItemSettings(v) = &mut self.mode {
-                    v.selected = step(v.selected, v.items.len(), delta);
+                    v.selected = step(v.selected, v.len(), delta);
                 }
             }
             Some(TuiAction::ItemSettingToggle) => {
@@ -350,7 +524,15 @@ impl App {
                 {
                     return;
                 }
-                self.toggle_item_setting();
+                let on_reference = matches!(
+                    &self.mode,
+                    Mode::ItemSettings(v) if v.selected >= v.items.len()
+                );
+                if on_reference {
+                    self.edit_field_reference();
+                } else {
+                    self.toggle_item_setting();
+                }
             }
             _ => {}
         }
@@ -902,6 +1084,15 @@ impl App {
 
     // Esc on a prompt: a Send prompt goes back to the Sends view.
     pub(super) fn cancel_prompt(&mut self) {
+        if let Mode::Prompt(Prompt {
+            kind: PromptKind::FieldReference { selected, .. },
+            ..
+        }) = &self.mode
+        {
+            let selected = *selected;
+            self.reopen_item_settings(selected);
+            return;
+        }
         let mode = std::mem::replace(&mut self.mode, Mode::Normal);
         match view_of(mode) {
             Some(view) => self.mode = Mode::Sends(view),

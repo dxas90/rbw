@@ -39,6 +39,7 @@
           ./bin
           # Agent protocol fixtures, read by test_protocol_fixtures.
           ./tests/protocol
+          ./tests/fixtures
           ./assets/rbw.png
           ./LICENSE
           ./README.md
@@ -303,6 +304,8 @@
       nixosModules.default = import ./nix/nixos-module.nix { inherit self; };
       # Unattended backups and mirrors (`services.rbw.*`); was rbw-auto.
       nixosModules.auto = import ./nix/services-module.nix { inherit self; };
+      # pcscd with vpcd for rbw-agent's virtual OpenPGP cards.
+      nixosModules.gpg-card = import ./nix/gpg-card-module.nix { inherit self; };
 
       # Smoke test: build a minimal home-manager configuration exercising
       # `programs.rbw`, and assert the rendered `config.yaml`
@@ -320,7 +323,7 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           mkHm =
-            rbw:
+            rbw: extra:
             home-manager.lib.homeManagerConfiguration {
               inherit pkgs;
               modules = [
@@ -333,10 +336,13 @@
                   };
                   programs.rbw = rbw;
                 }
+                extra
               ];
             };
           rbwConfig = {
             enable = true;
+            sshAgent.enable = true;
+            gpgCard.enable = true;
             mcp = {
               enable = true;
               readOnly = true;
@@ -355,7 +361,20 @@
               };
             };
           };
-          hm = mkHm rbwConfig;
+          hm = mkHm rbwConfig { };
+          # rbw's cards next to the user's own GnuPG setup: scdaemon goes
+          # through pcscd, and their gpg-agent stays configured as it is.
+          hmGpg = mkHm rbwConfig {
+            programs.gpg = {
+              enable = true;
+              homedir = "/build/rbw-test/.config/gnupg";
+            };
+            services.gpg-agent = {
+              enable = true;
+              enableSshSupport = true;
+              defaultCacheTtl = 600;
+            };
+          };
           renderedConfigFile = hm.config.programs.rbw.renderedConfigFile;
           mcpArgs = hm.config.programs.mcp.servers.rbw.args;
           profileRbw = "${hm.config.home.profileDirectory}/bin/rbw";
@@ -378,6 +397,7 @@
               upgrade.autoRestart = false;
               upgrade.lockOnChange = false;
               sshAgent.keys = [ "github" ];
+              gpgCard.enable = true;
               pinentry = {
                 command = "pinentry-gtk2";
                 timeout = 300;
@@ -408,6 +428,7 @@
               features = {
                 passkeySkipPasswordField = true;
                 sshAgentPresentField = true;
+                fieldRefs = true;
                 follows = true;
                 links = true;
                 tags = true;
@@ -464,6 +485,14 @@
               ]
               && hm.config.programs.mcp.servers.rbw.command == profileRbw;
             pkgs.runCommand "rbw-hm-module-mcp-check" { } "touch $out";
+          hm-module-agents =
+            assert
+              hm.config.home.sessionVariables.SSH_AUTH_SOCK == "$XDG_RUNTIME_DIR/rbw/ssh-agent-socket"
+              && hmGpg.config.programs.rbw.settings.gpgCard.enable
+              && hmGpg.config.programs.gpg.scdaemonSettings.disable-ccid
+              && hmGpg.config.services.gpg-agent.enable
+              && hmGpg.config.services.gpg-agent.defaultCacheTtl == 600;
+            pkgs.runCommand "rbw-hm-module-agents-check" { } "touch $out";
         }
         // {
           inherit (self.packages.${system}) browser-daemon-extension;
@@ -562,6 +591,38 @@
               [[ ${nixpkgs.lib.boolToString nixos.config.services.fprintd.enable} == true ]]
               touch "$out"
             '';
+
+          # Evaluates a NixOS system with three cards: pcscd gets two vpcd
+          # readers, connecting to rbw-agent on 127.0.0.1 from port 35963.
+          nixos-module-gpg-card =
+            let
+              nixos = nixpkgs.lib.nixosSystem {
+                inherit system;
+                modules = [
+                  self.nixosModules.gpg-card
+                  {
+                    programs.rbw.gpgCard = {
+                      enable = true;
+                      cards = 3;
+                    };
+                    boot.loader.grub.enable = false;
+                    fileSystems."/" = {
+                      device = "none";
+                      fsType = "tmpfs";
+                    };
+                    system.stateVersion = "24.05";
+                  }
+                ];
+              };
+              readers = map builtins.unsafeDiscardStringContext nixos.config.services.pcscd.readerConfigs;
+              hasInfix = nixpkgs.lib.hasInfix;
+            in
+            assert nixos.config.services.pcscd.enable;
+            assert builtins.length readers == 2;
+            assert hasInfix "DEVICENAME 127.0.0.1:35963" (builtins.elemAt readers 0);
+            assert hasInfix "CHANNELID 35965" (builtins.elemAt readers 1);
+            assert hasInfix "libifdvpcd.so" (builtins.elemAt readers 0);
+            pkgs.runCommand "rbw-gpg-card-nixos-module-check" { } "touch $out";
         }
       );
 

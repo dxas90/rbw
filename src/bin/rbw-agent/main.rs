@@ -6,6 +6,7 @@ mod api;
 mod clipboard;
 mod daemon;
 mod debugger;
+mod gpg_card;
 mod notifications;
 mod paranoia;
 mod reexec;
@@ -125,7 +126,11 @@ async fn tokio_main(
     tokio::spawn(crate::api::supervise(state.clone()));
     crate::paranoia::watch(state.clone());
 
-    tokio::try_join!(agent.run(listener), ssh_agent.run())?;
+    tokio::try_join!(
+        agent.run(listener),
+        ssh_agent.run(),
+        crate::gpg_card::run(state.clone())
+    )?;
 
     Ok(())
 }

@@ -61,6 +61,17 @@ pub const SETTING_VALUES: &[&str] = &[
     "sshAgent.present=default",
 ];
 
+/// What `rbw edit --ref` takes, for shell completion: the fields a
+/// reference may stand in for.
+pub const REF_VALUES: &[&str] = &[
+    "icon=",
+    "ssh.certificate=",
+    "gpg.privateKey=",
+    "gpg.publicKey=",
+    "gpg.fingerprint=",
+    "gpg.passphrase=",
+];
+
 /// `NAME=on|off|default` (`true`/`false` too, and the full field name) as
 /// the setting and the field's new value: `Some(value)` to write, `None` to
 /// remove the field (`default`, or off for a setting that is not
@@ -357,10 +368,18 @@ pub struct ItemDataArgs {
     #[arg(
         long,
         value_name = "FILE",
-        help = "Set the ASCII-armored GPG private key of a secure note from \
-            FILE (- reads stdin)"
+        help = "Set the GPG private key of a secure note from FILE (- reads \
+            stdin), armored or binary; it is kept armored, and its public \
+            key and fingerprint are set too"
     )]
     pub gpg_private_key: Option<std::path::PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Set the passphrase of a secure note's protected GPG key from \
+            FILE (- reads stdin); an empty one removes it"
+    )]
+    pub gpg_passphrase: Option<std::path::PathBuf>,
     #[arg(
         long,
         value_name = "FILE",
@@ -376,7 +395,7 @@ pub struct ItemDataArgs {
     pub gpg_fingerprint: Option<String>,
     #[arg(
         long,
-        conflicts_with_all = ["gpg_private_key", "gpg_public_key", "gpg_fingerprint"],
+        conflicts_with_all = ["gpg_private_key", "gpg_public_key", "gpg_fingerprint", "gpg_passphrase"],
         help = "Remove the GPG key of a secure note"
     )]
     pub no_gpg_key: bool,
@@ -412,6 +431,19 @@ pub struct ItemDataArgs {
         help = "Remove a secure note's environment"
     )]
     pub no_env: bool,
+    #[arg(
+        long = "ref",
+        value_name = "FIELD=REFERENCE",
+        value_parser = crate::Suggest(REF_VALUES),
+        hide_possible_values = true,
+        help = "Give one of rbw's fields (gpg.passphrase, gpg.privateKey, \
+            gpg.publicKey, gpg.fingerprint, ssh.certificate, icon) by \
+            reference: #FIELD (a custom field of this item), ITEM_ID#FIELD \
+            or ITEM_ID (another item's field or password), kept as \
+            <field>.ref and replacing a value of its own; FIELD= removes \
+            the reference (repeatable)"
+    )]
+    pub refs: Vec<String>,
 }
 
 impl ItemDataArgs {
@@ -426,12 +458,14 @@ impl ItemDataArgs {
             && self.gpg_private_key.is_none()
             && self.gpg_public_key.is_none()
             && self.gpg_fingerprint.is_none()
+            && self.gpg_passphrase.is_none()
             && !self.no_gpg_key
             && self.env_set.is_empty()
             && self.env_ref.is_empty()
             && self.env_unset.is_empty()
             && self.env_remove.is_empty()
             && !self.no_env
+            && self.refs.is_empty()
     }
 
     /// Writes the requested data into `editable`'s custom fields.
@@ -440,14 +474,25 @@ impl ItemDataArgs {
         editable: &mut crate::commands::EditableCipher,
     ) -> anyhow::Result<()> {
         use rbw::item_fields::{Bookmark, GpgKey, Value};
-        let read = |path: &std::path::Path| -> anyhow::Result<String> {
-            let text = if path.as_os_str() == "-" {
-                std::io::read_to_string(std::io::stdin())?
+        let read_bytes = |path: &std::path::Path| -> anyhow::Result<Vec<u8>> {
+            if path.as_os_str() == "-" {
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(
+                    &mut std::io::stdin(),
+                    &mut bytes,
+                )?;
+                Ok(bytes)
             } else {
-                std::fs::read_to_string(path).map_err(|e| {
+                std::fs::read(path).map_err(|e| {
                     anyhow::anyhow!("couldn't read {}: {e}", path.display())
-                })?
-            };
+                })
+            }
+        };
+        let read = |path: &std::path::Path| -> anyhow::Result<String> {
+            let text =
+                String::from_utf8(read_bytes(path)?).map_err(|_| {
+                    anyhow::anyhow!("{} is not text", path.display())
+                })?;
             Ok(text.trim().to_string())
         };
         let mut edit = DataEdit::new(editable);
@@ -494,30 +539,99 @@ impl ItemDataArgs {
         } else if self.gpg_private_key.is_some()
             || self.gpg_public_key.is_some()
             || self.gpg_fingerprint.is_some()
+            || self.gpg_passphrase.is_some()
         {
-            // Only the parts given change; the others stay.
+            // Only the parts given change; the others stay. A new private
+            // key (armored or binary, kept armored and as protected as it
+            // is) also brings its public key and fingerprint, unless those
+            // are given.
             let current = edit.current().gpg_key.unwrap_or(GpgKey {
                 private_key: None,
                 public_key: None,
                 fingerprint: None,
+                passphrase: None,
             });
+            let private = match &self.gpg_private_key {
+                Some(path) => {
+                    let bytes = zeroize::Zeroizing::new(read_bytes(path)?);
+                    Some((
+                        rbw::gpg::armor_secret_key(&bytes)?,
+                        rbw::gpg::public_key_armored(&bytes)?,
+                        rbw::gpg::fingerprint(&bytes)?,
+                    ))
+                }
+                None => None,
+            };
+            let (private_key, derived_public, derived_fingerprint) =
+                match private {
+                    Some((private, public, fingerprint)) => {
+                        (Some(private), Some(public), Some(fingerprint))
+                    }
+                    None => (current.private_key, None, None),
+                };
             let key = GpgKey {
-                private_key: match &self.gpg_private_key {
-                    Some(path) => Some(read(path)?),
-                    None => current.private_key,
-                },
+                private_key,
                 public_key: match &self.gpg_public_key {
                     Some(path) => Some(read(path)?),
-                    None => current.public_key,
+                    None => derived_public.or(current.public_key),
                 },
                 fingerprint: self
                     .gpg_fingerprint
                     .clone()
+                    .or(derived_fingerprint)
                     .or(current.fingerprint),
+                passphrase: match &self.gpg_passphrase {
+                    Some(path) => {
+                        let text = read_bytes(path)?;
+                        let text = String::from_utf8(text).map_err(|_| {
+                            anyhow::anyhow!("{} is not text", path.display())
+                        })?;
+                        // One trailing line break, as `echo` adds.
+                        let text = text
+                            .strip_suffix('\n')
+                            .map_or(text.as_str(), |t| {
+                                t.strip_suffix('\r').unwrap_or(t)
+                            })
+                            .to_string();
+                        Some(text).filter(|t| !t.is_empty())
+                    }
+                    None => current.passphrase,
+                },
             };
             edit.write(Value::GpgKey(Some(&key)))?;
         }
         self.apply_environment(&mut edit)?;
+        for arg in &self.refs {
+            let (name, reference) = arg.split_once('=').ok_or_else(|| {
+                anyhow::anyhow!("--ref takes FIELD=REFERENCE, not {arg}")
+            })?;
+            let base = rbw::item_fields::referable(name.trim()).ok_or_else(
+                || {
+                    anyhow::anyhow!(
+                        "{name} cannot be a reference; one of: {}",
+                        REF_VALUES
+                            .iter()
+                            .map(|v| v.trim_end_matches('='))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                },
+            )?;
+            let reference = if reference.trim().is_empty() {
+                None
+            } else {
+                Some(
+                    rbw::item_fields::Reference::parse(reference)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "{reference} is not a reference: #FIELD, \
+                             ITEM_ID#FIELD or ITEM_ID"
+                            )
+                        })?,
+                )
+            };
+            edit.set_reference(base, reference.as_ref())?;
+        }
         edit.finish();
         Ok(())
     }
@@ -681,6 +795,21 @@ impl<'a> DataEdit<'a> {
             self.item,
             self.switches,
             value,
+        )?;
+        Ok(())
+    }
+
+    pub fn set_reference(
+        &mut self,
+        base: &str,
+        reference: Option<&rbw::item_fields::Reference>,
+    ) -> anyhow::Result<()> {
+        self.fields = rbw::item_fields::set_reference(
+            &self.fields,
+            self.item,
+            self.switches,
+            base,
+            reference,
         )?;
         Ok(())
     }

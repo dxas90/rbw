@@ -1,0 +1,3 @@
+# Names the pedantic `doc_markdown` lint would otherwise want in backticks;
+# ".." keeps clippy's own list.
+doc-valid-idents = ["GnuPG", "OpenPGP", "EdDSA", ".."]

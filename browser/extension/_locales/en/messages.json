@@ -3501,6 +3501,9 @@
   "sshCertificate": {
     "message": "Certificate"
   },
+  "gpgPassphrase": {
+    "message": "Passphrase"
+  },
   "gpgKey": {
     "message": "GPG key"
   },
@@ -3529,5 +3532,26 @@
   },
   "itemDataKept": {
     "message": "This item's tags, certificates, keys or environment are kept as they are. Change them with rbw edit."
+  },
+  "fieldReferences": {
+    "message": "References"
+  },
+  "fieldReferencesHint": {
+    "message": "Give one of these fields by reference: #field reads a custom field of this item, ITEM_ID#field one of another item, ITEM_ID its password. A reference replaces the field's own value."
+  },
+  "addReference": {
+    "message": "Add reference"
+  },
+  "removeReference": {
+    "message": "Remove reference"
+  },
+  "referenceField": {
+    "message": "Field"
+  },
+  "reference": {
+    "message": "Reference"
+  },
+  "referenceReadWhereUsed": {
+    "message": "read where it is used"
   }
 }

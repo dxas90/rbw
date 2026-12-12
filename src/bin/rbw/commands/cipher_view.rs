@@ -679,6 +679,9 @@ impl DecryptedCipher {
                     );
                 }
             }
+            if let Some(passphrase) = &key.passphrase {
+                println!("{} {}", lbl("Passphrase"), secret(passphrase));
+            }
         }
         if let Some(environment) = &data.environment {
             println!("\n{}", section("ENVIRONMENT"));
@@ -698,6 +701,22 @@ impl DecryptedCipher {
                     }
                 };
                 println!("{} {value}", lbl(&variable.name));
+            }
+        }
+        if !data.references.is_empty() {
+            println!("\n{}", section("REFERENCES"));
+            for (name, reference) in &data.references {
+                println!(
+                    "{} {}",
+                    style::label(
+                        &format!(
+                            "{:<16}",
+                            rbw::item_fields::reference_label(name)
+                        ),
+                        c
+                    ),
+                    style::dim(&reference.describe(), c)
+                );
             }
         }
         if !data.passkey_prf.is_empty() {

@@ -26,6 +26,36 @@
 * `rbw env NOTE` prints a secure note's environment as `export` lines
   (`--format dotenv|json` too), or runs a command with it: `rbw env NOTE --
   CMD`.
+* rbw-agent offers the vault's GPG keys to GnuPG as virtual OpenPGP
+  smartcards (`docs/gpg.md`), through pcscd and vsmartcard's vpcd reader:
+  the stock scdaemon and gpg-agent sign and decrypt with them like with a
+  YubiKey, the secret keys never leave the vault, and real cards keep
+  working. The card's PIN is the master password. Config `gpgCard`
+  (`enable`, `port`, `cards`), the NixOS module `nixosModules.gpg-card` for
+  pcscd, and `programs.rbw.gpgCard.enable` in Home Manager, which leaves
+  `programs.gpg` and `services.gpg-agent` as they are. `rbw gpg import`
+  imports the keys' public keys, `rbw gpg cards` lists the cards.
+* A GPG key's passphrase has a field of its own,
+  `dev.pschmitt.rbw.gpg.passphrase` (`rbw edit --gpg-passphrase FILE`), which
+  the virtual card uses to unlock a protected key. `--gpg-private-key` also
+  takes a binary key and fills in the public key and the fingerprint.
+* References in rbw's fields: `<field>.ref` gives the value of an icon, an
+  SSH certificate or a GPG key's parts (private and public key, fingerprint,
+  passphrase) from another field: `#FIELD` of the same item, `ITEM_ID#FIELD`
+  or `ITEM_ID` (a password) of another (`docs/special-custom-fields.md`).
+  `rbw edit --ref FIELD=REFERENCE` sets one, the TUI's item settings (`O`)
+  and the extension's editor edit them, and `rbw show`, the TUI and the
+  extension show them with what is wrong with one. rbw-agent follows those
+  to other items for the GPG card and SSH certificates. Switch:
+  `features.fieldRefs`.
+* `programs.rbw.sshAgent.enable` sets `SSH_AUTH_SOCK` to rbw-agent's SSH
+  agent.
+
+### Changed
+
+* The deprecated `sshAgent.field` serves a key only when its field is exactly
+  `true`, like rbw's own fields; `yes`, `1`, `on` and other spellings no
+  longer count.
 
 ### Fixed
 

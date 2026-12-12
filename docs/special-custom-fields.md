@@ -73,7 +73,8 @@ stays an ordinary field.
 | `dev.pschmitt.rbw.ssh.certificate` (text) | SSH key | `features.sshCertificate` | The key's OpenSSH certificate (`ssh-ed25519-cert-v01@openssh.com AAAA...`). |
 | `dev.pschmitt.rbw.ssh.bookmark.<label>` (text) | SSH key | `features.sshBookmarks` | A host to use the key with, as an `ssh://` URL. |
 | `dev.pschmitt.rbw.passkey.prf` (hidden) | login | `features.passkeyPrf` | The PRF secrets of the item's passkeys, as JSON (below). |
-| `dev.pschmitt.rbw.gpg.privateKey` (hidden), `.publicKey` (text), `.fingerprint` (text) | secure note | `features.gpgKey` | A GPG key, ASCII-armored. |
+| `dev.pschmitt.rbw.gpg.privateKey` (hidden), `.publicKey` (text), `.fingerprint` (text) | secure note | `features.gpgKey` | A GPG key, ASCII-armored; rbw-agent offers it as a [virtual smartcard](gpg.md). |
+| `dev.pschmitt.rbw.gpg.passphrase` (hidden) | secure note | `features.gpgKey` | The passphrase of that key, if it has one: the virtual card unlocks it with this. Keyguard has no such field (its agent only takes keys without a passphrase), so rbw never writes one for it. |
 | `dev.pschmitt.rbw.environment` (hidden, always split) | secure note | `features.environment` | An environment: named variables, as JSON (below). |
 
 `rbw show`, the TUI and the browser extension show this data in sections of
@@ -111,6 +112,44 @@ item of the same account:
 
 rbw keeps a variable of a kind it does not know as it is.
 
+## References
+
+Some of rbw's fields can take their value from another field instead of
+holding it: a text field named `<field>.ref` gives the value of `<field>`.
+For example, a GPG key whose passphrase already lives in a custom field
+`passphrase` of the same note:
+
+| Field | Value |
+| --- | --- |
+| `dev.pschmitt.rbw.gpg.passphrase.ref` (text) | `#passphrase` |
+
+A reference is written the way an environment's references are:
+
+| Reference | Reads |
+| --- | --- |
+| `#FIELD` | The custom field `FIELD` of the same item. |
+| `ITEM_ID#FIELD` | The custom field `FIELD` of another item. |
+| `ITEM_ID` | The password of another item. |
+
+- **Fields that take one:** `dev.pschmitt.rbw.icon`, `.ssh.certificate`,
+  `.gpg.privateKey`, `.gpg.publicKey`, `.gpg.fingerprint` and
+  `.gpg.passphrase`. Not Keyguard's fields, which Keyguard writes itself.
+- **A value of its own wins:** when the item also has `<field>` itself, rbw
+  uses that and reports the reference as unused.
+- **One step only:** the field a reference names is read as it is, so a
+  reference to another `.ref` field does not follow that one too.
+- **Other items** are read where rbw uses the value: rbw-agent follows them
+  for the [GPG card](gpg.md) and the SSH agent's certificates. `rbw show`,
+  the TUI and the extension show such a reference, not the value.
+- **Errors:** a field that is missing or there twice, or an item that is
+  gone, gives no value. `rbw show`, the TUI and the extension show why, next
+  to the reference.
+- **Writing:** a value rbw writes for the field (`rbw edit --gpg-passphrase`
+  and the like) replaces the reference, unless it is the value the reference
+  already gives.
+- **Switch:** `features.fieldRefs`; off, `.ref` fields are plain custom
+  fields again.
+
 ## Keyguard's fields
 
 [Keyguard](https://keyguard.dev) keeps data that Bitwarden has no field for
@@ -138,10 +177,13 @@ seeing the change.
 ## Setting a field
 
 - **Browser extension:** settings are switches in the item's *Advanced*
-  section of the editor, relations are in its *Related items* section.
+  section of the editor, relations are in its *Related items* section,
+  [references](#references) in its *References* section.
   Neither shows up in the list of custom fields.
 - **TUI:** `O` on an item opens its settings, with a checkbox each; space
-  toggles (a tri-state setting cycles on, off, default).
+  toggles (a tri-state setting cycles on, off, default). Below them, one row
+  for each field of the item that can take a [reference](#references):
+  space edits it, an empty reference removes it.
 - **Command line:** `rbw edit --setting` takes the short name, without the
   `dev.pschmitt.rbw.` prefix, and `on`, `off` or `default` (which removes the
   field; `off` does too for a setting that is only on or off). It saves
@@ -158,6 +200,12 @@ seeing the change.
   Item data has flags of its own on `rbw edit` (`--tag`, `--icon`,
   `--ssh-certificate`, `--ssh-bookmark`, `--gpg-*`, `--env*`), see
   [Usage](usage.md#tags-certificates-gpg-keys-and-environments).
+  `--ref FIELD=REFERENCE` sets a [reference](#references) (`FIELD=` removes
+  it):
+
+  ```shell
+  rbw edit 'GPG key' --ref gpg.passphrase='#passphrase'
+  ```
 
 - **Bitwarden's web vault or another client:** add a custom field with that
   name (a boolean field for a setting, a text field for a relation).

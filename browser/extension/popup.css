@@ -162,6 +162,9 @@ button + button:not(.header-group button, .title-dropdown button, .field-actions
 pre { white-space:pre-wrap; overflow-wrap:anywhere; font:13px ui-monospace,monospace; }
 
 /* Custom field editor card redesign */
+.reference-row { display:flex; gap:6px; align-items:center; margin:6px 0; }
+.reference-row .reference-name { flex:0 0 40%; min-width:0; }
+.reference-row .reference-value { flex:1; min-width:0; font-family:var(--mono, monospace); }
 .custom-card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:8px 0; }
 .custom-card-header { display:flex; align-items:flex-end; gap:8px; margin-bottom:6px; }
 .custom-name-label { flex:1; margin:0; }

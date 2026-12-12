@@ -90,6 +90,7 @@ rest. On bitwarden.com, run `rbw register` first
 | [MCP server](docs/mcp.md) | `rbw mcp` for AI agents |
 | [Local REST API](docs/serve.md) | `rbw serve` for scripts |
 | [SSH agent](docs/ssh-agent.md) | Using vault SSH keys |
+| [GPG keys as smartcards](docs/gpg.md) | Signing and decrypting with vault GPG keys through a virtual OpenPGP card |
 | [Remote field API](docs/remote-api.md) | Authenticated, per-field access for remote clients |
 | [Home Assistant](docs/home-assistant.md) | Install the custom integration and use its async client API |
 | [Termux](docs/termux.md) | Android Keystore unlock |

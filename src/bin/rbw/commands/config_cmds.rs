@@ -71,6 +71,7 @@ pub fn config_get(key: &str) -> anyhow::Result<()> {
         }
         "features.follows" => Some(config.features.follows.to_string()),
         "features.links" => Some(config.features.links.to_string()),
+        "features.fieldRefs" => Some(config.features.field_refs.to_string()),
         "features.keyguardCompat.enabled" => {
             Some(config.features.keyguard_compat.enabled.to_string())
         }
@@ -99,6 +100,9 @@ pub fn config_get(key: &str) -> anyhow::Result<()> {
             Some(serde_json::to_string(&config.ssh_agent.folders)?)
         }
         "sshAgent.field" => config.ssh_agent.field,
+        "gpgCard.enable" => Some(config.gpg_card.enable.to_string()),
+        "gpgCard.port" => config.gpg_card.port.map(|p| p.to_string()),
+        "gpgCard.cards" => config.gpg_card.cards.map(|n| n.to_string()),
         "browser.fingerprintAutoStart" => {
             Some(config.browser.fingerprint_auto_start.to_string())
         }
@@ -330,6 +334,7 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
         | "features.sshAgentPresentField"
         | "features.follows"
         | "features.links"
+        | "features.fieldRefs"
         | "features.keyguardCompat.enabled"
         | "features.keyguardCompat.links" => {
             let on: bool = value
@@ -345,6 +350,7 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                 }
                 "features.follows" => &mut features.follows,
                 "features.links" => &mut features.links,
+                "features.fieldRefs" => &mut features.field_refs,
                 "features.keyguardCompat.enabled" => {
                     &mut features.keyguard_compat.enabled
                 }
@@ -387,6 +393,28 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                  sshAgent.present=on), see docs/special-custom-fields.md",
                 rbw::config::SSH_AGENT_PRESENT_FIELD
             );
+        }
+        "gpgCard.enable" => {
+            config.gpg_card.enable = value
+                .parse()
+                .context("gpgCard.enable must be true or false")?;
+        }
+        "gpgCard.port" => {
+            config.gpg_card.port = Some(
+                value
+                    .parse()
+                    .context("gpgCard.port must be a TCP port number")?,
+            );
+        }
+        "gpgCard.cards" => {
+            let cards: u8 = value
+                .parse()
+                .context("gpgCard.cards must be a number from 1 to 16")?;
+            anyhow::ensure!(
+                (1..=16).contains(&cards),
+                "gpgCard.cards must be a number from 1 to 16"
+            );
+            config.gpg_card.cards = Some(cards);
         }
         "browser.fingerprintAutoStart" => {
             config.browser.fingerprint_auto_start = value.parse().context(
@@ -560,6 +588,9 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         "sshAgent.keys" => config.ssh_agent.keys.clear(),
         "sshAgent.folders" => config.ssh_agent.folders.clear(),
         "sshAgent.field" => config.ssh_agent.field = None,
+        "gpgCard.enable" => config.gpg_card.enable = false,
+        "gpgCard.port" => config.gpg_card.port = None,
+        "gpgCard.cards" => config.gpg_card.cards = None,
         "browser.fingerprintAutoStart" => {
             config.browser.fingerprint_auto_start = false;
         }
@@ -580,6 +611,7 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         }
         "features.follows" => config.features.follows = true,
         "features.links" => config.features.links = true,
+        "features.fieldRefs" => config.features.field_refs = true,
         "features.keyguardCompat.enabled" => {
             config.features.keyguard_compat.enabled = true;
         }

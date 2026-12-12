@@ -631,11 +631,11 @@ let
               '';
             };
             field = mkNullOrStr ''
-              Serve the SSH keys whose custom field of this name is explicitly
-              true (`true`, `yes`, `1` or `on`). Any other value, or a field
-              that fails to decrypt, leaves the key out. Deprecated: mark keys
-              with the item field `dev.pschmitt.rbw.sshAgent.present` instead,
-              which needs no config.
+              Serve the SSH keys whose custom field of this name is exactly
+              `true`. Any other value, or a field that fails to decrypt,
+              leaves the key out. Deprecated: mark keys with the item field
+              `dev.pschmitt.rbw.sshAgent.present` instead, which needs no
+              config.
             '';
           };
         };
@@ -646,6 +646,29 @@ let
           set, every key is served. The item field
           `dev.pschmitt.rbw.sshAgent.present` decides before these.
         '';
+      };
+      gpgCard = mkOption {
+        type = types.submodule {
+          options = {
+            enable = mkNullOrBool ''
+              Offer each GPG key of the vault as a virtual OpenPGP card,
+              which GnuPG's scdaemon uses through pcscd and vsmartcard's
+              vpcd reader (see `docs/gpg.md`). Set by
+              {option}`programs.rbw.gpgCard.enable`.
+            '';
+            port = mkNullOrInt ''
+              The TCP port of vpcd's first slot (`CHANNELID` of its reader
+              in pcscd's `reader.conf`; 35963 when unset). Card `i` is on
+              `port + i`, on 127.0.0.1.
+            '';
+            cards = mkNullOrInt ''
+              How many cards (vpcd slots, two per reader) to offer (2 when
+              unset).
+            '';
+          };
+        };
+        default = { };
+        description = "rbw-agent's virtual OpenPGP cards; see `docs/gpg.md`.";
       };
       unlockNoEcho = mkOption {
         type = types.bool;
@@ -839,6 +862,11 @@ let
                 Honour the item field `dev.pschmitt.rbw.sshAgent.present` on SSH
                 keys: `true` always offers the key, `false` never; once any key
                 says `true`, only those are offered.
+              '';
+              fieldRefs = feature ''
+                Follow references: `<field>.ref` of one of rbw's item fields
+                gives its value as `#field` (a custom field of the same item)
+                or `ITEM#field` (of another item).
               '';
               follows = feature ''
                 Honour `dev.pschmitt.rbw.follows` (and the old `rbw.follows`):
@@ -1228,6 +1256,23 @@ in
       };
     };
 
+    sshAgent.enable = mkEnableOption ''
+      rbw-agent's SSH agent for the session: sets `SSH_AUTH_SOCK` to its
+      socket (`$XDG_RUNTIME_DIR/rbw/ssh-agent-socket`). Which keys it
+      offers is {option}`programs.rbw.settings.sshAgent`. Your own
+      `SSH_AUTH_SOCK` (gpg-agent's SSH support, say) still wins
+    '';
+
+    gpgCard.enable = mkEnableOption ''
+      the vault's GPG keys for GnuPG, as virtual OpenPGP cards: sets
+      {option}`programs.rbw.settings.gpgCard.enable`, and `disable-ccid` in
+      {option}`programs.gpg.scdaemonSettings` so that scdaemon reads cards
+      (the virtual ones and a YubiKey alike) through pcscd. gpg-agent and
+      {option}`services.gpg-agent` stay as they are. pcscd with the vpcd
+      reader is system configuration: see the NixOS module
+      `nixosModules.gpg-card`
+    '';
+
     renderedConfigFile = mkOption {
       type = types.path;
       internal = true;
@@ -1242,6 +1287,15 @@ in
 
   config = mkIf cfg.enable (
     lib.mkMerge [
+      (mkIf cfg.sshAgent.enable {
+        # A default, so a gpg-agent with SSH support (or any other setting
+        # of yours) wins instead of conflicting.
+        home.sessionVariables.SSH_AUTH_SOCK = lib.mkDefault "$XDG_RUNTIME_DIR/rbw/ssh-agent-socket";
+      })
+      (mkIf cfg.gpgCard.enable {
+        programs.rbw.settings.gpgCard.enable = lib.mkDefault true;
+        programs.gpg.scdaemonSettings.disable-ccid = lib.mkDefault true;
+      })
       (mkIf cfg.mcp.enable {
         assertions = [
           {

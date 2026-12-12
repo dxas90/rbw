@@ -398,12 +398,17 @@ rbw edit github --no-tags
 rbw edit github --icon World
 rbw edit 'deploy key' --ssh-certificate ~/.ssh/id_ed25519-cert.pub
 rbw edit 'deploy key' --ssh-bookmark prod=ssh://deploy@prod.example.org
-rbw edit 'signing key' --gpg-private-key key.asc --gpg-public-key key.pub.asc \
-    --gpg-fingerprint 0123456789ABCDEF0123456789ABCDEF01234567
+rbw edit 'signing key' --gpg-private-key key.asc --gpg-passphrase passphrase.txt
 ```
 
 A certificate or key file of `-` is read from stdin. The certificate and
 bookmarks go on an SSH key, the GPG key on a secure note.
+`--gpg-private-key` takes an ASCII-armored or a binary key (as `gpg
+--export-secret-keys` writes it), stores it armored and fills in the public
+key and the fingerprint (`--gpg-public-key` and `--gpg-fingerprint` set them
+yourself). `--gpg-passphrase` reads the key's passphrase from a file, without
+its trailing newline; an empty file removes it. With the key in the vault,
+rbw-agent offers it to gpg as a [virtual smartcard](gpg.md).
 
 ### Environments
 

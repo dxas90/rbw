@@ -105,6 +105,12 @@ pub fn ssh_agent_socket_file() -> std::path::PathBuf {
     runtime_dir().join("ssh-agent-socket")
 }
 
+/// The public data of rbw-agent's virtual OpenPGP cards, as it last read
+/// them from the vault: the cards it offers while the vault is locked.
+pub fn gpg_cards_file() -> std::path::PathBuf {
+    cache_dir().join("gpg-cards.json")
+}
+
 fn config_dir() -> std::path::PathBuf {
     let project_dirs =
         directories::ProjectDirs::from("", "", &profile()).unwrap();

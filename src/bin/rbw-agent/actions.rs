@@ -2883,14 +2883,16 @@ pub async fn subscribe_to_notifications(
 // The decrypted value of the first custom field of `entry` named `wanted`:
 // `None` without such a field, `Some(None)` when it has no value or the
 // value fails to decrypt.
-/// The item data an SSH key's custom fields carry
-/// (`rbw::item_fields`), read with the `features` switches.
-async fn ssh_key_item_data(
+/// The item data an item's custom fields carry (`rbw::item_fields`), read
+/// with the `features` switches.
+async fn entry_item_data(
     state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
     environment: &rbw::protocol::Environment,
     entry: &rbw::db::Entry,
+    db: &rbw::db::Db,
     account: &rbw::config::Account,
     features: &rbw::config::FeaturesConfig,
+    item: rbw::item_fields::ItemType,
 ) -> rbw::item_fields::ItemData {
     let mut fields = Vec::with_capacity(entry.fields.len());
     for field in &entry.fields {
@@ -2924,11 +2926,67 @@ async fn ssh_key_item_data(
             },
         });
     }
-    rbw::item_fields::decode(
-        &fields,
-        rbw::item_fields::ItemType::SshKey,
-        rbw::item_fields::Switches::from_features(features),
+    // References to other items (`dev.pschmitt.rbw.….ref` = ITEM#field).
+    let switches = rbw::item_fields::Switches::from_features(features);
+    let mut resolved = rbw::item_fields::Resolved::new();
+    if switches.refs() {
+        for reference in rbw::item_fields::foreign_references(&fields) {
+            let value = foreign_reference_value(
+                state.clone(),
+                environment,
+                db,
+                &reference,
+                account,
+            )
+            .await;
+            resolved.insert(reference, value);
+        }
+    }
+    rbw::item_fields::decode_with(&fields, item, switches, &resolved)
+}
+
+/// The value a reference to another item gives: the custom field it
+/// names, or the item's password.
+async fn foreign_reference_value(
+    state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+    environment: &rbw::protocol::Environment,
+    db: &rbw::db::Db,
+    reference: &rbw::item_fields::Reference,
+    account: &rbw::config::Account,
+) -> Result<String, String> {
+    let rbw::item_fields::Reference::Item { item, field } = reference else {
+        return Err("not a reference to another item".to_string());
+    };
+    let entry = db
+        .entries
+        .iter()
+        .find(|entry| entry.id == *item && !entry.deleted)
+        .ok_or_else(|| format!("no item {item}"))?;
+    if let Some(name) = field {
+        return first_field_value(state, environment, entry, name, account)
+            .await
+            .ok_or_else(|| format!("item {item} has no field '{name}'"))?
+            .ok_or_else(|| format!("field '{name}' of {item} is empty"));
+    }
+    let rbw::db::EntryData::Login {
+        password: Some(password),
+        ..
+    } = &entry.data
+    else {
+        return Err(format!("item {item} has no password"));
+    };
+    decrypt_cipher(
+        state,
+        environment,
+        password,
+        entry.key.as_deref(),
+        entry.org_id.as_deref(),
+        None,
+        None,
+        account,
     )
+    .await
+    .map_err(|e| format!("item {item}: {e:#}"))
 }
 
 async fn first_field_value(
@@ -3181,12 +3239,14 @@ pub async fn get_ssh_public_keys(
             )
             .await?;
 
-            let certificate = ssh_key_item_data(
+            let certificate = entry_item_data(
                 state.clone(),
                 &environment,
                 entry,
+                &db,
                 &account,
                 &config.features,
+                rbw::item_fields::ItemType::SshKey,
             )
             .await
             .ssh_certificate;
@@ -3199,6 +3259,145 @@ pub async fn get_ssh_public_keys(
     }
 
     Ok(pubkeys)
+}
+
+/// When the primary account is unlocked: when its vault was last written
+/// (synced), for rbw-agent's gpg-agent to read its keys again after a
+/// change. Asks nothing.
+pub async fn primary_vault_changed_at(
+    state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+) -> Option<std::time::SystemTime> {
+    let account = resolve_account(None).await.ok()?;
+    if state.lock().await.needs_unlock(&account.name) {
+        return None;
+    }
+    let file = rbw::dirs::db_file(
+        &account.server_name().ok()?,
+        &account_email(&account).ok()?,
+    );
+    std::fs::metadata(file).ok()?.modified().ok()
+}
+
+/// The GPG keys the vault's secure notes hold (`rbw::item_fields`), for
+/// rbw-agent's gpg-agent. Like the SSH agent, it uses the primary account.
+/// A GPG key of the vault, for the virtual OpenPGP cards.
+pub struct GpgKey {
+    /// The secret key, armored or binary.
+    pub key: zeroize::Zeroizing<Vec<u8>>,
+    pub passphrase: Option<zeroize::Zeroizing<String>>,
+    pub name: String,
+    pub item_id: String,
+    pub account: String,
+}
+
+/// Whether `password` is the master password of the primary account. A
+/// locked vault is unlocked with it.
+pub async fn check_master_password(
+    state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+    password: &[u8],
+) -> anyhow::Result<bool> {
+    let environment = {
+        let state = state.lock().await;
+        state.set_timeout();
+        state.last_environment().clone()
+    };
+    let account = resolve_account(None).await?;
+    let mut locked = rbw::locked::Vec::new();
+    locked.extend(password.iter().copied());
+    let password = rbw::locked::Password::new(locked);
+    let incorrect = |e: &anyhow::Error| {
+        e.chain().any(|cause| {
+            matches!(
+                cause.downcast_ref::<rbw::error::Error>(),
+                Some(rbw::error::Error::IncorrectPassword { .. })
+            )
+        })
+    };
+    if state.lock().await.needs_unlock(&account.name) {
+        return match unlock_state(
+            state.clone(),
+            &environment,
+            Some(&password),
+            None,
+            &account,
+        )
+        .await
+        {
+            Ok(()) => Ok(true),
+            Err(e) if incorrect(&e) => Ok(false),
+            Err(e) => Err(e),
+        };
+    }
+    let db = load_db(&account).await?;
+    let checked = rbw::actions::unlock(
+        &account_email(&account)?,
+        &password,
+        db.kdf.context("missing KDF")?,
+        db.iterations.context("missing KDF iterations")?,
+        db.memory,
+        db.parallelism,
+        db.protected_key
+            .as_deref()
+            .context("missing protected key")?,
+        db.protected_private_key
+            .as_deref()
+            .context("missing protected private key")?,
+        &db.protected_org_keys,
+    )
+    .map_err(anyhow::Error::from);
+    match checked {
+        Ok(_) => Ok(true),
+        Err(e) if incorrect(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub async fn gpg_keys(
+    state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+) -> anyhow::Result<Vec<GpgKey>> {
+    let environment = {
+        let state = state.lock().await;
+        state.set_timeout();
+        state.last_environment().clone()
+    };
+    let config = rbw::config::Config::load_async().await?;
+    let account = resolve_account(None).await?;
+    unlock_state(state.clone(), &environment, None, None, &account).await?;
+    let db = load_db(&account).await?;
+    let mut keys = Vec::new();
+    for entry in &db.entries {
+        if !matches!(entry.data, rbw::db::EntryData::SecureNote)
+            || entry.fields.is_empty()
+        {
+            continue;
+        }
+        let data = entry_item_data(
+            state.clone(),
+            &environment,
+            entry,
+            &db,
+            &account,
+            &config.features,
+            rbw::item_fields::ItemType::SecureNote,
+        )
+        .await;
+        let Some(gpg) = data.gpg_key else { continue };
+        let Some(private_key) = gpg.private_key else {
+            continue;
+        };
+        let name =
+            ssh_key_item_name(state.clone(), &environment, entry, &account)
+                .await
+                .unwrap_or_default();
+        keys.push(GpgKey {
+            key: zeroize::Zeroizing::new(private_key.into_bytes()),
+            passphrase: gpg.passphrase.map(zeroize::Zeroizing::new),
+            name,
+            item_id: entry.id.clone(),
+            account: account.name.clone(),
+        });
+    }
+    Ok(keys)
 }
 
 #[derive(Clone, Debug, Default)]

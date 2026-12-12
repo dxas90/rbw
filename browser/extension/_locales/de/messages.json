@@ -3501,6 +3501,9 @@
   "sshCertificate": {
     "message": "Zertifikat"
   },
+  "gpgPassphrase": {
+    "message": "Passphrase"
+  },
   "gpgKey": {
     "message": "GPG-Schlüssel"
   },
@@ -3529,5 +3532,26 @@
   },
   "itemDataKept": {
     "message": "Tags, Zertifikate, Schlüssel oder Umgebung dieses Eintrags bleiben unverändert. Ändern lassen sie sich mit rbw edit."
+  },
+  "fieldReferences": {
+    "message": "Verweise"
+  },
+  "fieldReferencesHint": {
+    "message": "Eines dieser Felder per Verweis angeben: #feld liest ein benutzerdefiniertes Feld dieses Eintrags, EINTRAGS_ID#feld eines anderen Eintrags, EINTRAGS_ID dessen Passwort. Ein Verweis ersetzt den eigenen Wert des Felds."
+  },
+  "addReference": {
+    "message": "Verweis hinzufügen"
+  },
+  "removeReference": {
+    "message": "Verweis entfernen"
+  },
+  "referenceField": {
+    "message": "Feld"
+  },
+  "reference": {
+    "message": "Verweis"
+  },
+  "referenceReadWhereUsed": {
+    "message": "wird dort gelesen, wo er gebraucht wird"
   }
 }

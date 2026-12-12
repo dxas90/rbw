@@ -10,6 +10,9 @@ rbw unlock
 export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/rbw/ssh-agent-socket"
 ```
 
+With Home Manager, `programs.rbw.sshAgent.enable = true` sets it for the
+session (as a default, so an `SSH_AUTH_SOCK` of yours wins).
+
 If you're using a profile, the socket will be located at
 `"XDG_RUNTIME_DIR/rbw-<profile>/ssh-agent-socket"`.
 
@@ -67,9 +70,8 @@ sshAgent:
 * `folders`: folder names, with the same wildcards; `SSH/*` covers every
   folder below `SSH`.
 * `field` (deprecated; use `dev.pschmitt.rbw.sshAgent.present`): a custom
-  field name. A key whose first field of that name is explicitly true
-  (`true`, `yes`, `1` or `on`; a Bitwarden boolean field that is checked) is
-  served; any other value, no such field or a field that fails to decrypt
+  field name. A key whose first field of that name is exactly `true` (a
+  Bitwarden boolean field that is checked) is served; any other value, no such field or a field that fails to decrypt
   leaves the key out. It still works, and `rbw config set sshAgent.field`
   says it is deprecated.
 

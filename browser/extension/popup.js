@@ -619,7 +619,29 @@ let passkeyAssumeVerified = false;
 // they sync with the item and can be set in Bitwarden's web vault too. See `item_settings.rs`.
 const ITEM_SKIP_PASSWORD = "dev.pschmitt.rbw.passkey.skipPassword";
 // `features.*` in rbw's config: a field it does not honour is a plain custom field (no switch, not hidden).
-const defaultFeatures = { passkeySkipPasswordField: true, sshAgentPresentField: true, follows: true, links: true, keyguardCompat: { enabled: true, links: true } };
+const defaultFeatures = { passkeySkipPasswordField: true, sshAgentPresentField: true, follows: true, links: true, fieldRefs: true, keyguardCompat: { enabled: true, links: true } };
+// rbw's fields that a reference may give (`dev.pschmitt.rbw.<name>.ref`): their name, the item types that hold
+// them (null: every type), the label's message and their `features` switch. Kept in step with REFERABLE in
+// src/item_fields.rs.
+const RBW_PREFIX = "dev.pschmitt.rbw.";
+const REFERABLE = [
+  ["icon", null, "icon", "icon"],
+  ["ssh.certificate", ["ssh_key"], "sshCertificate", "sshCertificate"],
+  ["gpg.privateKey", ["secure_note"], "privateKey", "gpgKey"],
+  ["gpg.publicKey", ["secure_note"], "publicKey", "gpgKey"],
+  ["gpg.fingerprint", ["secure_note"], "fingerprint", "gpgKey"],
+  ["gpg.passphrase", ["secure_note"], "gpgPassphrase", "gpgKey"],
+];
+function referableFor(type) {
+  if (rbwFeatures.fieldRefs === false) return [];
+  return REFERABLE.filter(([, types, , feature]) => (!types || types.includes(type)) && rbwFeatures[feature] !== false);
+}
+// The name of the field a reference field stands in for, if rbw follows it on an item of `type`.
+function referenceName(field, type) {
+  const match = /^dev\.pschmitt\.rbw\.(.+)\.ref$/.exec(field.name || "");
+  return match && (field.type === "text" || !field.type) && referableFor(type).some(([name]) => name === match[1]) ? match[1] : null;
+}
+function referenceLabel(name) { const entry = REFERABLE.find(([n]) => n === name); return entry ? t(entry[2]) : name; }
 let rbwFeatures = { ...defaultFeatures };
 const ITEM_SSH_PRESENT = "dev.pschmitt.rbw.sshAgent.present";
 const ITEM_SETTINGS = { [ITEM_SKIP_PASSWORD]: "passkeySkipPasswordField", [ITEM_SSH_PRESENT]: "sshAgentPresentField" };
@@ -1274,6 +1296,16 @@ function itemDataSections(itemData, item) {
     if (gpg.fingerprint) sections.push(detailField(t("fingerprint"), gpg.fingerprint, item, null));
     if (gpg.public_key) sections.push(detailField(t("publicKey"), gpg.public_key.trim(), item, null));
     if (gpg.private_key) sections.push(detailField(t("privateKey"), gpg.private_key.trim(), item, null, true));
+    if (gpg.passphrase) sections.push(detailField(t("gpgPassphrase"), gpg.passphrase, item, null, true));
+  }
+  // References that give one of these fields (`<field>.ref`): from a field of this item (`#field`) or of another.
+  const references = Object.entries(itemData.references || {});
+  if (references.length) {
+    sections.push(element("h3", t("fieldReferences")));
+    for (const [name, reference] of references) {
+      const status = reference.error ? ` (${reference.error})` : reference.resolved ? "" : ` (${t("referenceReadWhereUsed")})`;
+      sections.push(detailField(referenceLabel(name), `→ ${reference.reference}${status}`, item, null));
+    }
   }
   const environment = itemData.environment;
   if (environment) {
@@ -1665,7 +1697,13 @@ function editItem(fresh = false, draft = null, defaults = null) {
   const dataIndexes = new Set(currentDetail?.item_data?.fields || []);
   keptFields = (currentDetail?.cipher?.fields || []).filter((_, index) => dataIndexes.has(index));
   const kept = field => keptFields.some(other => other.name === field.name && other.value === field.value && other.type === field.type);
-  $("custom-fields").replaceChildren(); for (const field of cipher.fields || []) if (!isItemSetting(field) && !kept(field)) addCustom(field);
+  // References (`<field>.ref`) get rows of their own; saving replaces them.
+  const type = cipher.data.type;
+  keptFields = keptFields.filter(field => !referenceName(field, type));
+  $("edit-references").replaceChildren();
+  for (const field of cipher.fields || []) { const name = referenceName(field, type); if (name) addReference(name, field.value); }
+  $("custom-fields").replaceChildren(); for (const field of cipher.fields || []) if (!isItemSetting(field) && !kept(field) && !referenceName(field, type)) addCustom(field);
+  refreshReferences();
   $("edit-item-data-hint").hidden = !keptFields.length;
   $("edit-passkey-skip-password").checked = itemSettingOn(cipher.fields, ITEM_SKIP_PASSWORD);
   $("edit-passkey-skip-password").closest(".switch-row").hidden = rbwFeatures.passkeySkipPasswordField === false;
@@ -1726,7 +1764,12 @@ function editorCipher() {
     const type = card.querySelector(".custom-type-select")?.value || "text";
     return { name, value: type === "boolean" ? String(card.querySelector(".custom-bool-input")?.checked === true) : card.querySelector(".custom-value-input")?.value || "", type };
   });
-  fields.push(...keptFields);
+  // A reference replaces the field's own value (and its `.v1.part.N` chunks).
+  const references = [...$("edit-references").children].map(row => ({ name: row.querySelector(".reference-name").value, value: row.querySelector(".reference-value").value.trim() }))
+    .filter(reference => reference.name && reference.value && referableFor(type).some(([name]) => name === reference.name));
+  const replaced = references.map(reference => RBW_PREFIX + reference.name);
+  fields.push(...keptFields.filter(field => !replaced.some(base => field.name === base || (field.name || "").startsWith(`${base}.v1.`))));
+  fields.push(...references.map(reference => ({ name: `${RBW_PREFIX}${reference.name}.ref`, value: reference.value, type: "text" })));
   if (rbwFeatures.passkeySkipPasswordField !== false && $("edit-passkey-skip-password").checked) fields.push({ name: ITEM_SKIP_PASSWORD, value: "true", type: "boolean" });
   if (rbwFeatures.sshAgentPresentField !== false && type === "ssh_key" && $("edit-ssh-present").value) fields.push({ name: ITEM_SSH_PRESENT, value: $("edit-ssh-present").value, type: "boolean" });
   return { name: $("edit-name").value, folder: editFolder(), notes: $("edit-notes").value || null, data, fields, ...($("edit-reprompt").checked ? { reprompt: true } : {}) };
@@ -2159,7 +2202,31 @@ $("header-save-send").onclick = () => $("send-form").requestSubmit();
 
 // The SSH agent setting only means something on an SSH key.
 function showSshPresent() { $("edit-ssh-present-row").hidden = rbwFeatures.sshAgentPresentField === false || $("edit-type").value !== "ssh_key"; }
-$("edit-type").onchange = () => { renderEditFields(); showSshPresent(); };
+$("edit-type").onchange = () => { renderEditFields(); showSshPresent(); refreshReferences(); };
+$("add-reference").onclick = () => addReference();
+// One reference row: which field, and what gives it (#field, ITEM_ID#field or ITEM_ID).
+function addReference(name = "", value = "") {
+  const row = element("div", null, "reference-row");
+  const select = element("select", null, "reference-name");
+  select.setAttribute("aria-label", t("referenceField"));
+  select.dataset.wanted = name;
+  const input = element("input", null, "reference-value");
+  input.placeholder = "#passphrase"; input.value = value; input.autocomplete = "off"; input.spellcheck = false;
+  input.setAttribute("aria-label", t("reference"));
+  row.append(select, input, actionButton(t("removeReference"), "trash", () => { row.remove(); refreshReferences(); }, "icon danger"));
+  $("edit-references").append(row);
+  refreshReferences();
+}
+// The rows offer the fields this item type holds; the block is hidden when there are none.
+function refreshReferences() {
+  const available = referableFor($("edit-type").value);
+  $("edit-references-block").hidden = !available.length;
+  for (const select of $("edit-references").querySelectorAll(".reference-name")) {
+    const wanted = select.value || select.dataset.wanted || "";
+    select.replaceChildren(...available.map(([name, , label]) => { const option = element("option", t(label)); option.value = name; return option; }));
+    if (available.some(([name]) => name === wanted)) select.value = wanted;
+  }
+}
 $("add-custom").onclick = () => addCustom();
 async function navigateBack() { if (currentPage === "detail" && detailFrom === "health") { show("health"); document.querySelector("main").scrollTop = healthScroll; } else if (currentPage === "editor") await leaveEditor(() => currentItem ? openDetail(currentItem) : refresh()); else if (currentPage === "send-editor") await loadSends(); else if (currentPage === "settings" && vaultListed) show("vault"); else await refresh(); }
 for (const el of document.querySelectorAll("#title-dropdown button")) el.onclick = () => attempt(async () => {

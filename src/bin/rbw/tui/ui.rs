@@ -25,9 +25,9 @@ use crate::commands::{
 
 use super::app::send_row;
 use super::app::{
-    AccountsView, App, AttachmentView, EditForm, ItemSettingsView, Level,
-    Mode, PasskeyView, PickerView, Prompt, SendsView, SettingValue,
-    SettingsView,
+    AccountsView, App, AttachmentView, EditForm, ItemSettingRow,
+    ItemSettingsView, Level, Mode, PasskeyView, PickerView, Prompt,
+    ReferenceRow, SendsView, SettingValue, SettingsView,
 };
 use super::keymap::TuiAction;
 
@@ -655,6 +655,16 @@ fn item_data_lines(
                 "",
             ));
         }
+        if let Some(passphrase) = &key.passphrase {
+            lines.push(secret_row(
+                "passphrase",
+                passphrase,
+                reveal,
+                query,
+                commands::SearchField::Secret,
+                "",
+            ));
+        }
     }
     if let Some(environment) = &data.environment {
         lines.push(Line::raw(""));
@@ -685,6 +695,16 @@ fn item_data_lines(
                     lines.push(row(&variable.name, "(not supported by rbw)"));
                 }
             }
+        }
+    }
+    if !data.references.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(section("references"));
+        for (name, reference) in &data.references {
+            lines.push(row(
+                &rbw::item_fields::reference_label(name).to_lowercase(),
+                reference.describe(),
+            ));
         }
     }
 }
@@ -1921,7 +1941,7 @@ fn cursor_line(selected: bool, text: String) -> Line<'static> {
 }
 
 fn render_item_settings(f: &mut Frame, view: &ItemSettingsView, area: Rect) {
-    let rect = list_rect(area, view.items.len(), 60);
+    let rect = list_rect(area, view.len(), 72);
     f.render_widget(Clear, rect);
     let b = list_block(" item settings ", ACCENT);
     let inner = b.inner(rect);
@@ -1929,12 +1949,14 @@ fn render_item_settings(f: &mut Frame, view: &ItemSettingsView, area: Rect) {
     let mut lines: Vec<Line> = view
         .items
         .iter()
+        .map(ItemSettingRow::line)
+        .chain(view.references.iter().map(ReferenceRow::line))
         .enumerate()
-        .map(|(i, item)| cursor_line(i == view.selected, item.line()))
+        .map(|(i, line)| cursor_line(i == view.selected, line))
         .collect();
     lines.push(Line::raw(""));
     lines.push(Line::from(Span::styled(
-        "space switch · ↑/↓ select · esc close",
+        "space switch / edit reference · ↑/↓ select · esc close",
         Style::default().fg(DIM),
     )));
     f.render_widget(Paragraph::new(lines), inner);
