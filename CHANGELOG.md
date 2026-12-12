@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.55.0] - 2026-12-12
+
 ### Changed
 
 * Following a password and linking items use rbw's own field names now,
