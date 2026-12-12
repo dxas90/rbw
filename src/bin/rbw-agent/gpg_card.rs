@@ -273,11 +273,28 @@ fn peer_uid(peer: std::net::SocketAddr, port: u16) -> Option<u32> {
 
 /// Only pcscd (root) and our own user may talk to the cards: every other
 /// local user could reach the port too.
+/// The uid of the system user `name`, from `/etc/passwd`.
+fn system_uid(passwd: &str, name: &str) -> Option<u32> {
+    passwd.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        (fields.next() == Some(name))
+            .then(|| fields.nth(1)?.parse().ok())
+            .flatten()
+    })
+}
+
+/// pcscd (root, or its own `pcscd` user as on NixOS and Debian) and the
+/// user itself may talk to the cards.
 fn allowed(peer: std::net::SocketAddr, port: u16) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     let own = std::fs::metadata("/proc/self").map(|m| m.uid()).ok();
+    let pcscd = std::fs::read_to_string("/etc/passwd")
+        .ok()
+        .and_then(|passwd| system_uid(&passwd, "pcscd"));
     match peer_uid(peer, port) {
-        Some(uid) if uid == 0 || Some(uid) == own => true,
+        Some(uid) if uid == 0 || Some(uid) == own || Some(uid) == pcscd => {
+            true
+        }
         uid => {
             log::warn!(
                 "gpg card: refusing a connection from {peer} (uid {uid:?})"
@@ -359,4 +376,14 @@ pub async fn run(
         tokio::spawn(listen(cards.clone(), usize::from(index), port));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn system_uid_reads_passwd() {
+        let passwd = "root:x:0:0::/root:/bin/sh\npcscd:x:983:983::/var/empty:/bin/false\n";
+        assert_eq!(super::system_uid(passwd, "pcscd"), Some(983));
+        assert_eq!(super::system_uid(passwd, "nobody"), None);
+    }
 }

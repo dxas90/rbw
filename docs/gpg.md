@@ -114,8 +114,8 @@ instead, remove the local secret key from gpg-agent.
 ## How it works
 
 - rbw-agent listens on 127.0.0.1, one port per card, and pcscd's vpcd
-  reader connects to it. It only talks to root (pcscd) and your own user;
-  other local users are refused. Like with a plugged-in YubiKey, anyone who
+  reader connects to it. It only talks to pcscd (root, or its own
+  `pcscd` user) and your own user; other local users are refused. Like with a plugged-in YubiKey, anyone who
   can use pcscd sees the cards, and the PIN guards them.
 - The cards are there while the vault is locked: rbw-agent keeps their
   public data in its cache directory (`gpg-cards.json`) and reads it from
