@@ -41,7 +41,7 @@ const ED25519_OID: &[u8] =
 const CV25519_OID: &[u8] =
     &[0x2B, 0x06, 0x01, 0x04, 0x01, 0x97, 0x55, 0x01, 0x05, 0x01];
 
-/// The answer to reset of every card: T=1, with [`HISTORICAL`].
+/// The answer to reset of every card: T=1, with the historical bytes.
 pub fn atr() -> Vec<u8> {
     let mut atr =
         vec![0x3B, 0xDA, 0x18, 0xFF, 0x81, 0xB1, 0xFE, 0x75, 0x1F, 0x03];

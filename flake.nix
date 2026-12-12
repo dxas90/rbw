@@ -301,11 +301,13 @@
 
       homeManagerModules.default = import ./nix/hm-module.nix { inherit self; };
 
-      nixosModules.default = import ./nix/nixos-module.nix { inherit self; };
-      # Unattended backups and mirrors (`services.rbw.*`); was rbw-auto.
-      nixosModules.auto = import ./nix/services-module.nix { inherit self; };
-      # pcscd with vpcd for rbw-agent's virtual OpenPGP cards.
-      nixosModules.gpg-card = import ./nix/gpg-card-module.nix { inherit self; };
+      nixosModules = {
+        default = import ./nix/nixos-module.nix { inherit self; };
+        # Unattended backups and mirrors (`services.rbw.*`); was rbw-auto.
+        auto = import ./nix/services-module.nix { inherit self; };
+        # pcscd with vpcd for rbw-agent's virtual OpenPGP cards.
+        gpg-card = import ./nix/gpg-card-module.nix { inherit self; };
+      };
 
       # Smoke test: build a minimal home-manager configuration exercising
       # `programs.rbw`, and assert the rendered `config.yaml`
