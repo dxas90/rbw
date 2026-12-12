@@ -133,21 +133,12 @@ authenticator.
 
 ## Per-item settings
 
-Some settings of rbw belong to one item. They are kept on it as custom
-fields, so they sync with it and can be set wherever a field can: the browser
-extension's editor (a switch in the item's Advanced section, the field itself
-is not listed there), Bitwarden's web vault or another client, `rbw edit`.
-
-- The name is `dev.pschmitt.rbw.<area>.<setting>`, the setting in camelCase
-  like rbw's configuration keys.
-- A setting is on when the field's value is `true`: a boolean field, or text.
-  Anything else, or no field, is off.
-- rbw leaves other names under `dev.pschmitt.rbw.` alone, so an older rbw
-  keeps a newer one's settings.
-
-| Field | Effect |
-| --- | --- |
-| `dev.pschmitt.rbw.passkey.skipPassword` | The item's passkeys are used, and new ones made in it, without the master password, also when the site requires user verification: in the browser extension (`browser.passkeyAssumeVerified` for this item) and with `rbw passkey remote` (`passkeyRemoteSkipPassword` for this item). |
+To skip the master password for one item's passkeys only, set the custom field
+`dev.pschmitt.rbw.passkey.skipPassword` to `true` on it, or switch on "No
+master password for passkeys" in the extension's editor (the item's Advanced
+section). It covers the browser extension and `rbw passkey remote`, also when
+the site requires user verification, and syncs with the item. See [Custom
+fields](custom-fields.md) for how rbw names such fields.
 
 ## Signature counter and authenticator ID
 

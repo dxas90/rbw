@@ -81,6 +81,7 @@ rest. On bitwarden.com, run `rbw register` first
 | [Audit log](docs/audit-log.md) | Secret-free operation events and retention |
 | [Usage](docs/usage.md) | Everyday commands, search, attachments, 2FA, `rbw security` |
 | [Passkeys](docs/passkeys.md) | Counters and browser injection |
+| [Custom fields](docs/custom-fields.md) | Per-item settings and relations kept as custom fields (`dev.pschmitt.rbw.*`, Keyguard links) |
 | [Organizations](docs/organizations.md) | `rbw org` and `rbw collection` |
 | [Backup and restore](docs/backup.md) | `export`, `import`, file-backed vaults |
 | [Mirroring](docs/mirror.md) | Copying vaults between accounts |

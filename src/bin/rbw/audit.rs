@@ -14,7 +14,7 @@ pub enum Issue {
     Reused { with: Vec<String> },
     Breached { count: u64 },
     Insecure { uri: String },
-    // Follows another entry's password (`rbw.follows`) but has a different
+    // Follows another entry's password (`dev.pschmitt.rbw.follows`) but has a different
     // one; `rbw follows sync` copies it over.
     Drifted { follows: String },
     // Follows an entry that is gone.

@@ -2250,13 +2250,15 @@ enum Opt {
     #[command(
         about = "Keep entries on the same password as another entry",
         long_about = "Keep entries on the same password as another entry\n\n\
-            An entry that follows another one (the `rbw.follows` custom \
-            field) gets a copy of its password whenever rbw changes it \
+            An entry that follows another one (the \
+            `dev.pschmitt.rbw.follows` custom field; the old `rbw.follows` \
+            still counts) gets a copy of its password whenever rbw changes it \
             (`rbw set`, `rbw edit`, the TUI, the browser extension). Use it \
             for one login known under another username on another site. \
             Changes made in other clients are caught by `rbw follows sync`. \
-            Following also adds a Keyguard item link (`keyguard.link.N`), \
-            so Keyguard shows the two entries as linked."
+            Following also links the entries (`dev.pschmitt.rbw.link.N`, \
+            and Keyguard's `keyguard.link.N`, so Keyguard shows them as \
+            linked)."
     )]
     Follows {
         #[command(subcommand)]

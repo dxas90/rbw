@@ -197,7 +197,7 @@ enum Operation {
         item: String,
         mutation: String,
     },
-    // Make a login's password follow another login's (`rbw.follows`), or
+    // Make a login's password follow another login's (`dev.pschmitt.rbw.follows`), or
     // with no leader, stop following.
     Follow {
         item: String,
@@ -1738,7 +1738,7 @@ fn dispatch(
                     result["collection_options"] = json!(options);
                     result["collection_ids"] = json!(entry.collection_ids);
                     result["org_id"] = json!(entry.org_id);
-                    // What the item follows (`rbw.follows`), what follows
+                    // What the item follows (`dev.pschmitt.rbw.follows`), what follows
                     // it, its Keyguard links, and for a login the logins it
                     // could follow.
                     if !trashed {

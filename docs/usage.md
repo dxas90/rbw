@@ -367,13 +367,16 @@ the extension's *Sync passwords*) fixes them. Followers don't count as reused
 passwords in `rbw audit` or the vault health page.
 
 The relation is stored in the follower as a plain text custom field,
-`rbw.follows = keyguard://cipher/<leader id>`, so it survives every
-Bitwarden client. `follows set` also adds a `keyguard.link.N` field with the
-same value: that is how [Keyguard](https://keyguard.dev) stores its "Linked
-items", so Keyguard shows the two entries as linked (and "Referenced by" on
-the leader). rbw shows Keyguard's links too: `rbw show`, the TUI and the
-extension list an entry's linked items and the entries linking to it, in
-place of the raw fields.
+`dev.pschmitt.rbw.follows = <leader id>`, so it survives every Bitwarden
+client. `follows set` also links the two entries: a
+`dev.pschmitt.rbw.link.N` field, and a `keyguard.link.N` field with
+`keyguard://cipher/<leader id>`, which is how [Keyguard](https://keyguard.dev)
+stores its "Linked items", so Keyguard shows them as linked (and "Referenced
+by" on the leader). rbw still reads the old `rbw.follows` name and Keyguard's
+links on their own; its own fields win when both are there. `rbw show`, the
+TUI and the extension list an entry's linked items and the entries linking
+to it, in place of the raw fields. All fields rbw uses are listed in
+[Custom fields](custom-fields.md).
 
 In the TUI, `F` picks the login whose password the selected one follows, or
 stops following. In the extension, an item's *Related items* section has the

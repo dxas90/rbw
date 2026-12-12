@@ -71,7 +71,7 @@ function renderAudit(result) {
     }),
   ];
   const tileList = [[t("tileReused"), reused.length, "danger", sections[0]], [t("tileExposed"), exposedCount, "danger", sections[1]], [t("tileWeak"), weak.length, "danger", sections[2]], [t("tileShort"), short.length, "warn", sections[3]], [t("tileUnsecured"), insecure.length, "warn", sections[4]], [t("tileNoTotp"), noTotpCount, "warn", sections[5]]];
-  // Logins following another login's password (`rbw.follows`) that no longer have it; only shown when there are some.
+  // Logins following another login's password (`dev.pschmitt.rbw.follows`) that no longer have it; only shown when there are some.
   if (drifted.length) {
     const section = auditSection("health-drifted", "refresh", t("driftedPasswords"), "warn", drifted.length, t("driftedNote"), body => {
       const sync = element("button", t("syncFollowers"), "health-check"); sync.type = "button";

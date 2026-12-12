@@ -879,7 +879,7 @@ fn detail_lines_with_scope(
         }
     }
 
-    // With the relations known, their raw fields (`rbw.follows`,
+    // With the relations known, their raw fields (`dev.pschmitt.rbw.follows`, `.link.N`,
     // `keyguard.link.N`) are shown as the entries they point at instead.
     let relations = scope.map(|scope| &scope.relations);
     let fields: Vec<&commands::DecryptedField> = detail

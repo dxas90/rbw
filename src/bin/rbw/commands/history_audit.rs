@@ -147,7 +147,7 @@ pub fn audit(
             issues.push(crate::audit::Issue::Insecure { uri: uri.clone() });
         }
     }
-    // Entries that follow another one's password (`rbw.follows`) share it
+    // Entries that follow another one's password (`dev.pschmitt.rbw.follows`) share it
     // on purpose: they are no reuse among themselves, but a follower with
     // another password has drifted.
     let follows: std::collections::HashMap<&str, String> = logins

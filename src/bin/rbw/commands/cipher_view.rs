@@ -636,7 +636,7 @@ impl DecryptedCipher {
     // number/CVV, SSN, SSH private key, hidden fields) with a fixed run of
     // dots, so neither the value nor its length is shown.
     // `relations` (from the live vault) replaces the raw relation fields
-    // (`rbw.follows`, `keyguard.link.N`) with the entries they point at.
+    // (`dev.pschmitt.rbw.follows`, `.link.N`, `keyguard.link.N`) with the entries they point at.
     pub(super) fn display_show(
         &self,
         mask: bool,

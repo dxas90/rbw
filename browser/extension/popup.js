@@ -1239,11 +1239,13 @@ async function openDetail(item, trashed = false, from) {
   $("header-favorite").classList.toggle("is-favorite", detail.favorite);
   $("header-archive-label").textContent = detail.archived ? t("unarchive") : t("archive");
 }
-// Relation fields: `rbw.follows` (this login's password follows another login's) and Keyguard's
-// item links (`keyguard.link.N`), both holding `keyguard://cipher/<uuid>`.
+// Relation fields: rbw's `dev.pschmitt.rbw.follows` (this login's password follows another login's) and
+// `dev.pschmitt.rbw.link.N` (linked items), and the ones rbw also reads: `rbw.follows` (the old name) and
+// Keyguard's item links (`keyguard.link.N`). Values are an item id or `keyguard://cipher/<uuid>`.
 function isRelationField(field) {
-  return (field.type === "text" || !field.type) && /^(rbw\.follows|keyguard\.link\.[1-9]\d*)$/.test(field.name || "")
-    && /^\s*keyguard:\/\/cipher\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*$/i.test(field.value || "");
+  return (field.type === "text" || !field.type)
+    && /^(dev\.pschmitt\.rbw\.follows|rbw\.follows|(dev\.pschmitt\.rbw|keyguard)\.link\.[1-9]\d*)$/.test((field.name || "").trim())
+    && /^\s*(keyguard:\/\/cipher\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*$/i.test(field.value || "");
 }
 const followStatusKeys = { in_sync: "followInSync", drifted: "followDrifted", missing_leader: "followMissing" };
 // One related item: opens it on click, with the follow status when there is one.

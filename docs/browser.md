@@ -114,7 +114,7 @@ that rely on that verification, so keep the lock timeout short.
 To do that for one item only, switch on "No master password for passkeys" in
 the item's Advanced section in the editor. It is kept on the item as a custom
 field, so it syncs and also covers `rbw passkey remote`; see
-[per-item settings](passkeys.md#per-item-settings).
+[Custom fields](custom-fields.md).
 
 Browsers keep every extension off a few of their own sites, so rbw can neither
 fill nor answer passkey prompts there, and the browser shows its own security-key

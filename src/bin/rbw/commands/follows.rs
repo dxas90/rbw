@@ -1,23 +1,31 @@
 // Links between entries and entries whose password follows another one.
 //
 // Both live in plain text custom fields, so they survive every Bitwarden
-// client:
+// client. rbw's own (`item_settings.rs` has the naming scheme):
+//
+//   dev.pschmitt.rbw.link.N  = <uuid>   linked items
+//   dev.pschmitt.rbw.follows = <uuid>   this entry's password is a copy of
+//                                       that entry's one
+//
+// and the ones it also reads, with rbw's own taking precedence:
 //
 //   keyguard.link.N = keyguard://cipher/<uuid>   Keyguard's "Linked items"
-//   rbw.follows     = keyguard://cipher/<uuid>   this entry's password is a
-//                                                copy of that entry's one
+//   rbw.follows     = <the same>                 rbw's name before the scheme
 //
-// The first is Keyguard's own convention (it shows "Linked items" and
-// "Referenced by" for it); rbw reads and writes it the same way. The second
-// is rbw's: whenever rbw changes the password of an entry, it copies the
-// new password into every entry that follows it (and on, to theirs).
-// Changes made in another client are caught by `rbw follows sync`, which
-// `rbw audit` and the UIs point to when a follower drifted.
+// Keyguard's links are rbw's own convention too: Keyguard shows "Linked
+// items" and "Referenced by" for them, so rbw keeps writing them next to
+// its own. Values may be a bare id or a `keyguard://cipher/` one. Whenever
+// rbw changes the password of an entry, it copies the new password into
+// every entry that follows it (and on, to theirs). Changes made in another
+// client are caught by `rbw follows sync`, which `rbw audit` and the UIs
+// point to when a follower drifted.
 
 use super::*;
 
-pub const FOLLOWS_FIELD: &str = "rbw.follows";
-pub const LINK_FIELD_PREFIX: &str = "keyguard.link.";
+pub const FOLLOWS_FIELD: &str = "dev.pschmitt.rbw.follows";
+pub const LEGACY_FOLLOWS_FIELD: &str = "rbw.follows";
+pub const LINK_FIELD_PREFIX: &str = "dev.pschmitt.rbw.link.";
+pub const KEYGUARD_LINK_PREFIX: &str = "keyguard.link.";
 pub const CIPHER_URI_PREFIX: &str = "keyguard://cipher/";
 
 // `keyguard://cipher/<uuid>` for an entry id.
@@ -37,13 +45,33 @@ pub fn parse_cipher_uri(value: &str) -> Option<String> {
         .map(|uuid| uuid.hyphenated().to_string())
 }
 
-// The 1-based index of a `keyguard.link.N` field name.
-fn link_field_index(name: &str) -> Option<u32> {
-    let digits = name.strip_prefix(LINK_FIELD_PREFIX)?;
+// The entry id a relation field's value points at: a bare id (rbw's own
+// fields) or `keyguard://cipher/<uuid>`.
+pub fn parse_reference(value: &str) -> Option<String> {
+    parse_cipher_uri(value).or_else(|| {
+        uuid::Uuid::parse_str(value.trim())
+            .ok()
+            .map(|uuid| uuid.hyphenated().to_string())
+    })
+}
+
+// The 1-based index of a link field name under `prefix`.
+fn indexed(name: &str, prefix: &str) -> Option<u32> {
+    let digits = name.strip_prefix(prefix)?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok().filter(|&index| index > 0)
+}
+
+// The 1-based index of a link field (rbw's own or Keyguard's).
+fn link_field_index(name: &str) -> Option<u32> {
+    indexed(name, LINK_FIELD_PREFIX)
+        .or_else(|| indexed(name, KEYGUARD_LINK_PREFIX))
+}
+
+fn is_follows_name(name: &str) -> bool {
+    name == FOLLOWS_FIELD || name == LEGACY_FOLLOWS_FIELD
 }
 
 fn is_text(field: &DecryptedField) -> bool {
@@ -55,32 +83,46 @@ fn is_text(field: &DecryptedField) -> bool {
 pub fn is_relation_field(field: &DecryptedField) -> bool {
     is_text(field)
         && field.name.as_deref().is_some_and(|name| {
-            (name == FOLLOWS_FIELD || link_field_index(name).is_some())
-                && field.value.as_deref().and_then(parse_cipher_uri).is_some()
+            (is_follows_name(name) || link_field_index(name).is_some())
+                && field.value.as_deref().and_then(parse_reference).is_some()
         })
 }
 
-// The entry this one's password follows.
+// The entry this one's password follows: rbw's field, else its old name.
 pub fn follows_target(fields: &[DecryptedField]) -> Option<String> {
-    fields
+    [FOLLOWS_FIELD, LEGACY_FOLLOWS_FIELD]
         .iter()
-        .filter(|field| is_text(field))
-        .filter(|field| field.name.as_deref() == Some(FOLLOWS_FIELD))
-        .find_map(|field| field.value.as_deref().and_then(parse_cipher_uri))
+        .find_map(|wanted| {
+            fields
+                .iter()
+                .filter(|field| is_text(field))
+                .filter(|field| field.name.as_deref() == Some(*wanted))
+                .find_map(|field| {
+                    field.value.as_deref().and_then(parse_reference)
+                })
+        })
 }
 
-// The entries this one links to (Keyguard's "Linked items"), in index
-// order, without duplicates.
+// The entries this one links to, in index order, without duplicates: rbw's
+// own links when there are any, else Keyguard's.
 pub fn linked_ids(fields: &[DecryptedField]) -> Vec<String> {
-    let mut links: Vec<(u32, String)> = fields
-        .iter()
-        .filter(|field| is_text(field))
-        .filter_map(|field| {
-            let index = link_field_index(field.name.as_deref()?)?;
-            let id = parse_cipher_uri(field.value.as_deref()?)?;
-            Some((index, id))
-        })
-        .collect();
+    let under = |prefix: &str| -> Vec<(u32, String)> {
+        fields
+            .iter()
+            .filter(|field| is_text(field))
+            .filter_map(|field| {
+                let index = indexed(field.name.as_deref()?, prefix)?;
+                let id = parse_reference(field.value.as_deref()?)?;
+                Some((index, id))
+            })
+            .collect()
+    };
+    let own = under(LINK_FIELD_PREFIX);
+    let mut links = if own.is_empty() {
+        under(KEYGUARD_LINK_PREFIX)
+    } else {
+        own
+    };
     links.sort_by_key(|(index, _)| *index);
     let mut ids: Vec<String> = Vec::new();
     for (_, id) in links {
@@ -488,8 +530,11 @@ pub fn sync_followers(
     Ok(drifted)
 }
 
-// Rewrite an entry's custom fields: drop the `rbw.follows` field and, with
-// a leader, add `rbw.follows` and (if missing) a `keyguard.link.N` to it.
+// Rewrite an entry's custom fields: drop its follows fields (rbw's and the
+// old name) and, with a leader, add rbw's follows field and a link to the
+// leader under both rbw's and Keyguard's names where it is missing. When
+// rbw's links start here, Keyguard's are copied to them first: rbw's take
+// precedence once there are any.
 fn relation_fields(
     entry: &rbw::db::Entry,
     leader_id: Option<&str>,
@@ -497,8 +542,9 @@ fn relation_fields(
     let key = entry.key.as_deref();
     let org_id = entry.org_id.as_deref();
     let mut fields = Vec::new();
-    let mut max_link = 0;
-    let mut linked = false;
+    // Per link convention: the highest index and the ids linked to.
+    let mut own: (u32, Vec<String>) = (0, Vec::new());
+    let mut keyguard: (u32, Vec<String>) = (0, Vec::new());
     for field in &entry.fields {
         let name = field
             .name
@@ -511,38 +557,57 @@ fn relation_fields(
             .map(|value| crate::actions::decrypt(value, key, org_id))
             .transpose()?;
         let text = matches!(field.ty, None | Some(rbw::api::FieldType::Text));
-        if text && name.as_deref() == Some(FOLLOWS_FIELD) {
+        if text && name.as_deref().is_some_and(is_follows_name) {
             continue;
         }
-        if let Some(index) = name.as_deref().and_then(link_field_index) {
-            max_link = max_link.max(index);
-            if text
-                && leader_id.is_some()
-                && value.as_deref().and_then(parse_cipher_uri).as_deref()
-                    == leader_id
+        let target = value.as_deref().and_then(parse_reference);
+        for (prefix, links) in [
+            (LINK_FIELD_PREFIX, &mut own),
+            (KEYGUARD_LINK_PREFIX, &mut keyguard),
+        ] {
+            if let Some(index) =
+                name.as_deref().and_then(|name| indexed(name, prefix))
             {
-                linked = true;
+                links.0 = links.0.max(index);
+                if let (true, Some(target)) = (text, target.clone()) {
+                    links.1.push(target);
+                }
             }
         }
         fields.push(field.clone());
     }
     if let Some(leader_id) = leader_id {
-        let uri =
-            crate::actions::encrypt(&cipher_uri(leader_id), key, org_id)?;
-        let text_field = |name: &str| -> anyhow::Result<rbw::db::Field> {
-            Ok(rbw::db::Field {
-                ty: Some(rbw::api::FieldType::Text),
-                name: Some(crate::actions::encrypt(name, key, org_id)?),
-                value: Some(uri.clone()),
-                linked_id: None,
-            })
-        };
-        fields.push(text_field(FOLLOWS_FIELD)?);
-        if !linked {
-            fields.push(text_field(&format!(
-                "{LINK_FIELD_PREFIX}{}",
-                max_link + 1
-            ))?);
+        let text_field =
+            |name: &str, value: &str| -> anyhow::Result<rbw::db::Field> {
+                Ok(rbw::db::Field {
+                    ty: Some(rbw::api::FieldType::Text),
+                    name: Some(crate::actions::encrypt(name, key, org_id)?),
+                    value: Some(crate::actions::encrypt(value, key, org_id)?),
+                    linked_id: None,
+                })
+            };
+        fields.push(text_field(FOLLOWS_FIELD, leader_id)?);
+        if own.1.is_empty() {
+            for id in &keyguard.1 {
+                own.0 += 1;
+                own.1.push(id.clone());
+                fields.push(text_field(
+                    &format!("{LINK_FIELD_PREFIX}{}", own.0),
+                    id,
+                )?);
+            }
+        }
+        if !own.1.iter().any(|id| id == leader_id) {
+            fields.push(text_field(
+                &format!("{LINK_FIELD_PREFIX}{}", own.0 + 1),
+                leader_id,
+            )?);
+        }
+        if !keyguard.1.iter().any(|id| id == leader_id) {
+            fields.push(text_field(
+                &format!("{KEYGUARD_LINK_PREFIX}{}", keyguard.0 + 1),
+                &cipher_uri(leader_id),
+            )?);
         }
     }
     Ok(fields)
@@ -834,5 +899,23 @@ mod tests {
         assert!(!is_relation_field(&fields[1]));
         assert!(!is_relation_field(&fields[4]));
         assert!(!is_relation_field(&fields[7]));
+    }
+
+    #[test]
+    fn own_fields_take_precedence_over_keyguard_and_the_old_name() {
+        let fields = vec![
+            field(LEGACY_FOLLOWS_FIELD, &cipher_uri(B)),
+            field("keyguard.link.1", &cipher_uri(B)),
+            field(FOLLOWS_FIELD, A),
+            field("dev.pschmitt.rbw.link.1", A),
+        ];
+        assert_eq!(follows_target(&fields).as_deref(), Some(A));
+        assert_eq!(linked_ids(&fields), vec![A.to_string()]);
+        assert!(fields.iter().all(is_relation_field));
+        // Only the old names: they still count.
+        assert_eq!(follows_target(&fields[..2]).as_deref(), Some(B));
+        assert_eq!(linked_ids(&fields[..2]), vec![B.to_string()]);
+        assert_eq!(parse_reference(&A.to_uppercase()).as_deref(), Some(A));
+        assert_eq!(parse_reference("nope"), None);
     }
 }

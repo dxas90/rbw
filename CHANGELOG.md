@@ -4,6 +4,12 @@
 
 ### Changed
 
+* Following a password and linking items use rbw's own field names now,
+  `dev.pschmitt.rbw.follows` and `dev.pschmitt.rbw.link.N`, with the bare
+  item id as value. rbw still reads `rbw.follows` and Keyguard's
+  `keyguard.link.N` (its own fields win when both are there), replaces
+  `rbw.follows` when it next changes what an item follows, and keeps writing
+  Keyguard's link alongside its own so Keyguard shows the items as linked.
 * Updated rustls to 0.23.49.
 * `rbw passkey hybrid` is now `rbw passkey remote` and `--qr-image` is
   `--image`; the old names still work. `--camera` and `--image` complete file
@@ -78,8 +84,8 @@
   passkeys without the master password, also when the site requires user
   verification: `browser.passkeyAssumeVerified` and
   `passkeyRemoteSkipPassword` for one item. The browser extension's editor
-  shows it as a switch in the item's Advanced section. See
-  `docs/passkeys.md`.
+  shows it as a switch in the item's Advanced section. `docs/custom-fields.md`
+  lists every custom field rbw reads or writes.
 * `rbw passkey remote --camera` can switch cameras while it looks for the
   code: a list in the window's header, `c` for the list in the full-screen
   interface (the next camera in the line preview). It offers the cameras
