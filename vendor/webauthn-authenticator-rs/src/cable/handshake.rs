@@ -178,11 +178,41 @@ impl HandshakeV2 {
         Self::try_from(v)
     }
 
+    /// What a `FIDO:/` QR code says about the request, without its secret.
+    pub fn info(&self) -> QrInfo {
+        QrInfo {
+            request_type: self.request_type,
+            known_domains_count: self.known_domains_count,
+            timestamp: self.timestamp,
+            supports_linking_info: self.supports_linking_info,
+        }
+    }
+
     /// Converts a [HandshakeV2] payload (from a QR code) into a [Discovery]
     /// which can be used to respond to the request.
     pub fn to_discovery(&self) -> Result<Discovery, WebauthnCError> {
         Discovery::new_with_qr_secret(self.request_type, self.secret.to_owned())
     }
+}
+
+/// The public part of a `FIDO:/` QR code (rbw addition): what the other
+/// device asks for and when it made the code. Holds neither the QR secret nor
+/// the device's identity key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QrInfo {
+    /// Sign in with a passkey, or create one.
+    pub request_type: CableRequestType,
+    /// How many tunnel servers the other device knows.
+    pub known_domains_count: u32,
+    /// When the other device made the code, by its clock.
+    pub timestamp: SystemTime,
+    /// Whether the other device offers to link this one (caBLE v2.1).
+    pub supports_linking_info: bool,
+}
+
+/// Reads the public part of a `FIDO:/` QR code (rbw addition).
+pub fn qr_info(url: &str) -> Result<QrInfo, WebauthnCError> {
+    HandshakeV2::from_qr_url(url).map(|handshake| handshake.info())
 }
 
 #[cfg(test)]

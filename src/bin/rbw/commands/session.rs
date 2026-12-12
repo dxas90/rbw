@@ -511,6 +511,20 @@ fn unlock_dialog_options(
     })
 }
 
+/// What `unlock` would ask the user for, without unlocking: the master
+/// password (and a TOTP code) from the configured unlock provider or the
+/// unlock dialog, or `None` where only `unlock` itself can ask. Lets a caller
+/// ask on the thread that runs its window and unlock on another.
+#[cfg(all(target_os = "linux", feature = "hybrid-passkey"))]
+pub fn unlock_credentials() -> anyhow::Result<(Option<String>, Option<String>)>
+{
+    let (password, totp) = resolve_unlock_credentials(&mut Vec::new())?;
+    Ok(match password {
+        Some(password) => (Some(password), totp),
+        None => (resolve_password_dialog()?, totp),
+    })
+}
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn resolve_password_dialog() -> anyhow::Result<Option<String>> {
     let account = active_account()?;

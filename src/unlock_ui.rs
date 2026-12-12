@@ -53,7 +53,7 @@ impl Preview {
         &mut self,
         _width: u32,
         _height: u32,
-        _luma: &[u8],
+        _rgb: &[u8],
     ) -> anyhow::Result<()> {
         match self.0 {}
     }
@@ -72,6 +72,10 @@ impl Preview {
     }
 
     pub fn linger(&self, _duration: std::time::Duration) {
+        match self.0 {}
+    }
+
+    pub fn camera(&mut self) {
         match self.0 {}
     }
 }

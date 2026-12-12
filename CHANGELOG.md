@@ -35,6 +35,18 @@
   second one, so the GTK sign-in is a single window; Escape and Ctrl+C cancel
   wherever the focus is. Cancelling is reported as cancelled (exit status 130,
   a "cancelled" notification), not as a failure.
+* With a locked vault, the GTK camera window opens first and the unlock
+  (password or fingerprint) happens inside it too, as does the choice between
+  several passkeys. The vault work and the desktop notifications no longer
+  run on the window's thread, so its spinner keeps turning between steps.
+* The camera previews (window and terminal) mark a QR code they read, as
+  phone scanners do: green corners for the passkey request, amber for any
+  other code. The passkey's code stays marked a moment before the sign-in
+  goes on.
+* After reading the QR code, `rbw passkey remote` says what it holds (sign-in
+  or create request, how old the code is, the tunnel servers the other device
+  knows, whether it offers linking) in the terminal and in the window, never
+  its secret. A request to create a passkey is refused right away.
 * The progress and result lines of `rbw passkey remote` are coloured.
 * The camera preview also works in a terminal that speaks the kitty graphics
   protocol (kitty, WezTerm, Ghostty), and in a window whenever there is a

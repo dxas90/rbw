@@ -8,14 +8,69 @@ use std::{
 };
 
 use anyhow::Context as _;
-use image::{imageops, GrayImage, ImageFormat};
+use image::{imageops, GrayImage, ImageFormat, Rgb, RgbImage};
 use zeroize::Zeroizing;
 
 const PREFIX: &str = "FIDO:/";
 // A phone screenshot is about 1080x2340; refuse pictures that cannot be one.
 const MAX_SIDE: u32 = 8192;
 
-fn scan(image: &GrayImage) -> Option<Zeroizing<String>> {
+/// Where a QR code was read in a picture: its four corners, clockwise from
+/// the top left, and whether it is a passkey request (`FIDO:/`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Sighting {
+    corners: [(f32, f32); 4],
+    fido: bool,
+}
+
+impl Sighting {
+    /// From the three corners of the code the decoder reports (around its
+    /// finder patterns), in whatever order: the parallelogram through them,
+    /// with a little room around the code.
+    fn new(points: &[rxing::Point], fido: bool) -> Option<Self> {
+        let finders = [points.first()?, points.get(1)?, points.get(2)?]
+            .map(|point| (point.x, point.y));
+        let side = |i: usize| {
+            let (a, b) = (finders[(i + 1) % 3], finders[(i + 2) % 3]);
+            (a.0 - b.0).hypot(a.1 - b.1)
+        };
+        // The corner between the other two faces the longest side.
+        let corner = (0..3).max_by(|&i, &j| side(i).total_cmp(&side(j)))?;
+        let c = finders[corner];
+        let a = finders[(corner + 1) % 3];
+        let b = finders[(corner + 2) % 3];
+        let opposite = (a.0 + b.0 - c.0, a.1 + b.1 - c.1);
+        // Clockwise on the screen, where y grows downwards.
+        let turn =
+            (a.0 - c.0).mul_add(b.1 - c.1, -((a.1 - c.1) * (b.0 - c.0)));
+        let mut cycle = if turn >= 0.0 {
+            [c, a, opposite, b]
+        } else {
+            [c, b, opposite, a]
+        };
+        let top_left = (0..4).min_by(|&i, &j| {
+            (cycle[i].0 + cycle[i].1).total_cmp(&(cycle[j].0 + cycle[j].1))
+        })?;
+        cycle.rotate_left(top_left);
+        let centre = (a.0.midpoint(b.0), a.1.midpoint(b.1));
+        let grow = |(x, y): (f32, f32)| {
+            (
+                (x - centre.0).mul_add(1.06, centre.0),
+                (y - centre.1).mul_add(1.06, centre.1),
+            )
+        };
+        Some(Self {
+            corners: cycle.map(grow),
+            fido,
+        })
+    }
+}
+
+/// A QR code read in a picture: the URL when it is a passkey request, and
+/// where it is.
+type Read = (Option<Zeroizing<String>>, Option<Sighting>);
+
+fn scan(image: &GrayImage) -> Option<Read> {
     let result = rxing::helpers::detect_in_luma(
         image.as_raw().clone(),
         image.width(),
@@ -23,20 +78,97 @@ fn scan(image: &GrayImage) -> Option<Zeroizing<String>> {
         Some(rxing::BarcodeFormat::QR_CODE),
     )
     .ok()?;
-    let text = Zeroizing::new(result.getText().to_owned());
-    text.trim()
-        .starts_with(PREFIX)
-        .then(|| Zeroizing::new(text.trim().to_owned()))
+    let text = Zeroizing::new(result.getText().trim().to_owned());
+    let fido = text.starts_with(PREFIX);
+    let sighting = Sighting::new(result.getPoints(), fido);
+    Some((fido.then_some(text), sighting))
 }
 
 /// Chrome on Android draws the code as light dots on a dark background, so
 /// the picture is tried as it is and inverted.
-fn find(image: &GrayImage) -> Option<Zeroizing<String>> {
-    scan(image).or_else(|| {
-        let mut light_on_dark = image.clone();
-        imageops::invert(&mut light_on_dark);
-        scan(&light_on_dark)
-    })
+fn find(image: &GrayImage) -> Option<Read> {
+    match scan(image) {
+        Some(read @ (Some(_), _)) => Some(read),
+        other => {
+            let mut light_on_dark = image.clone();
+            imageops::invert(&mut light_on_dark);
+            scan(&light_on_dark)
+                .filter(|(url, _)| url.is_some())
+                .or(other)
+        }
+    }
+}
+
+const PASSKEY_GREEN: Rgb<u8> = Rgb([0x3d, 0xdc, 0x84]);
+const OTHER_AMBER: Rgb<u8> = Rgb([0xf5, 0xb0, 0x41]);
+
+/// The camera's grey picture in colour, with the corners of a QR code that
+/// was read marked as phone scanners do: green for a passkey request, amber
+/// for any other code.
+fn picture(gray: &GrayImage, sighting: Option<&Sighting>) -> RgbImage {
+    let mut rgb = RgbImage::from_fn(gray.width(), gray.height(), |x, y| {
+        let value = gray.get_pixel(x, y)[0];
+        Rgb([value, value, value])
+    });
+    if let Some(sighting) = sighting {
+        let color = if sighting.fido {
+            PASSKEY_GREEN
+        } else {
+            OTHER_AMBER
+        };
+        // Picture sides are far below f32's exact integer range.
+        #[allow(clippy::as_conversions, clippy::cast_precision_loss)]
+        let thickness =
+            (rgb.width().max(rgb.height()) as f32 / 160.0).max(2.0);
+        let corners = sighting.corners;
+        for (index, &corner) in corners.iter().enumerate() {
+            for neighbour in
+                [corners[(index + 1) % 4], corners[(index + 3) % 4]]
+            {
+                // A quarter of each side from every corner.
+                let end = (
+                    (neighbour.0 - corner.0).mul_add(0.25, corner.0),
+                    (neighbour.1 - corner.1).mul_add(0.25, corner.1),
+                );
+                draw_line(&mut rgb, corner, end, thickness, color);
+            }
+        }
+    }
+    rgb
+}
+
+#[allow(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "pixel coordinates, clamped to the picture"
+)]
+fn draw_line(
+    image: &mut RgbImage,
+    from: (f32, f32),
+    to: (f32, f32),
+    thickness: f32,
+    color: Rgb<u8>,
+) {
+    let length = (to.0 - from.0).hypot(to.1 - from.1);
+    let steps = length.ceil().max(1.0) as u32;
+    let half = thickness / 2.0;
+    let (width, height) = (image.width() as f32, image.height() as f32);
+    for step in 0..=steps {
+        let t = step as f32 / steps as f32;
+        let x = (to.0 - from.0).mul_add(t, from.0);
+        let y = (to.1 - from.1).mul_add(t, from.1);
+        let left = (x - half).clamp(0.0, width) as u32;
+        let right = (x + half).clamp(0.0, width) as u32;
+        let top = (y - half).clamp(0.0, height) as u32;
+        let bottom = (y + half).clamp(0.0, height) as u32;
+        for py in top..bottom {
+            for px in left..right {
+                image.put_pixel(px, py, color);
+            }
+        }
+    }
 }
 
 fn decode_picture(bytes: &[u8]) -> anyhow::Result<GrayImage> {
@@ -58,7 +190,7 @@ pub fn from_image_file(path: &Path) -> anyhow::Result<Zeroizing<String>> {
     let bytes = std::fs::read(path)
         .with_context(|| format!("could not read {}", path.display()))?;
     let image = decode_picture(&bytes)?;
-    find(&image).with_context(|| {
+    find(&image).and_then(|(url, _)| url).with_context(|| {
         format!("no FIDO QR code found in {}", path.display())
     })
 }
@@ -79,15 +211,14 @@ impl Preview {
         }
     }
 
-    fn show(
-        &mut self,
-        width: u32,
-        height: u32,
-        luma: &[u8],
-    ) -> anyhow::Result<()> {
+    fn show(&mut self, picture: &RgbImage) -> anyhow::Result<()> {
         match self {
-            Self::Window(window) => window.show(width, height, luma),
-            Self::Kitty(kitty) => kitty.show(width, height, luma),
+            Self::Window(window) => window.show(
+                picture.width(),
+                picture.height(),
+                picture.as_raw(),
+            ),
+            Self::Kitty(kitty) => kitty.show(picture),
         }
     }
 }
@@ -109,6 +240,10 @@ pub struct KittyPreview {
 }
 
 const SEARCH_INTERVAL: Duration = Duration::from_millis(200);
+// How long a code that was read stays marked on the pictures, and how long
+// the passkey's code is shown marked before the sign-in goes on.
+const MARK_FOR: Duration = Duration::from_millis(600);
+const MARK_FOUND_FOR: Duration = Duration::from_millis(450);
 const KITTY_COLUMNS: u32 = 48;
 const KITTY_ROWS: u16 = 14;
 const KITTY_WIDTH: u32 = 480;
@@ -140,6 +275,14 @@ impl KittyPreview {
             || env("TERM") == "xterm-ghostty"
             || std::env::var_os("KITTY_WINDOW_ID").is_some()
             || matches!(env("TERM_PROGRAM").as_str(), "WezTerm" | "ghostty")
+    }
+
+    /// Whether `open` would draw in this terminal.
+    pub fn available(force: bool) -> bool {
+        use std::io::IsTerminal as _;
+        std::io::stderr().is_terminal()
+            && graphics_path()
+                .is_some_and(|tmux| force || tmux || Self::looks_capable())
     }
 
     /// `force`: the user asked for the terminal interface, so try it even when
@@ -243,12 +386,7 @@ impl KittyPreview {
         stop
     }
 
-    fn show(
-        &mut self,
-        width: u32,
-        height: u32,
-        luma: &[u8],
-    ) -> anyhow::Result<()> {
+    fn show(&mut self, picture: &RgbImage) -> anyhow::Result<()> {
         use base64::Engine as _;
         use std::io::Write as _;
         anyhow::ensure!(!self.cancelled(), "camera scan cancelled");
@@ -261,21 +399,15 @@ impl KittyPreview {
             return Ok(());
         }
         self.last = Some(Instant::now());
-        let gray = GrayImage::from_raw(width, height, luma.to_vec())
-            .context("unexpected camera picture size")?;
-        let small = imageops::thumbnail(&gray, KITTY_WIDTH, KITTY_HEIGHT);
-        let rgb: Vec<u8> = small
-            .as_raw()
-            .iter()
-            .flat_map(|value| [*value, *value, *value])
-            .collect();
-        // Grey pictures shrink a lot: less to push through the terminal (and
-        // tmux), which is what limits the frame rate.
+        let small = imageops::thumbnail(picture, KITTY_WIDTH, KITTY_HEIGHT);
+        let rgb = small.as_raw();
+        // Grey pictures (all but the marks) shrink a lot: less to push through
+        // the terminal (and tmux), which is what limits the frame rate.
         let mut packed = flate2::write::ZlibEncoder::new(
             Vec::new(),
             flate2::Compression::fast(),
         );
-        packed.write_all(&rgb)?;
+        packed.write_all(rgb)?;
         let data = base64::engine::general_purpose::STANDARD
             .encode(packed.finish()?);
         let mut err = std::io::stderr().lock();
@@ -366,6 +498,8 @@ pub fn from_camera(
     // Looking for the QR code costs far more than showing the picture: do it
     // a few times a second, so the preview keeps its pace.
     let mut last_search: Option<Instant> = None;
+    // The last code read, marked on the pictures for a moment.
+    let mut seen: Option<(Sighting, Instant)> = None;
     while Instant::now() < deadline {
         let found = stream.dequeue(|frame| {
             let image = if mjpeg {
@@ -380,24 +514,42 @@ pub fn from_camera(
                     frame.iter().step_by(2).copied().collect(),
                 )
             };
-            if let (Some(preview), Some(image)) = (preview.as_mut(), &image) {
-                if let Err(error) = preview.show(
-                    image.width(),
-                    image.height(),
-                    image.as_raw(),
-                ) {
+            let Some(image) = image else {
+                return Ok(None);
+            };
+            let mut url = None;
+            if preview.is_none()
+                || last_search
+                    .is_none_or(|at| at.elapsed() >= SEARCH_INTERVAL)
+            {
+                last_search = Some(Instant::now());
+                if let Some((read, sighting)) = find(&image) {
+                    url = read;
+                    seen =
+                        sighting.map(|sighting| (sighting, Instant::now()));
+                }
+            }
+            if let Some(preview) = preview.as_mut() {
+                let mark = seen
+                    .as_ref()
+                    .filter(|(_, at)| at.elapsed() < MARK_FOR)
+                    .map(|(sighting, _)| sighting);
+                let picture = picture(&image, mark);
+                let mut shown = preview.show(&picture);
+                // The code that was found stays marked a moment, as on a
+                // phone, before the preview gives way.
+                let hold = Instant::now() + MARK_FOUND_FOR;
+                while url.is_some() && shown.is_ok() && Instant::now() < hold
+                {
+                    std::thread::sleep(Duration::from_millis(16));
+                    shown = preview.show(&picture);
+                }
+                if let Err(error) = shown {
                     closed = Some(error);
                     return Ok(None);
                 }
             }
-            if preview.is_some()
-                && last_search
-                    .is_some_and(|at| at.elapsed() < SEARCH_INTERVAL)
-            {
-                return Ok(None);
-            }
-            last_search = Some(Instant::now());
-            Ok(image.and_then(|image| find(&image)))
+            Ok(url)
         })?;
         if let Some(error) = closed.take() {
             return Err(error);
@@ -411,7 +563,7 @@ pub fn from_camera(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_picture, find, PREFIX};
+    use super::{decode_picture, find, picture, PASSKEY_GREEN, PREFIX};
     use image::{GrayImage, ImageFormat, Luma};
 
     fn url() -> String {
@@ -466,7 +618,9 @@ mod tests {
     }
 
     fn found(image: &GrayImage) -> bool {
-        find(image).is_some_and(|found| *found == url())
+        find(image)
+            .and_then(|(url, _)| url)
+            .is_some_and(|found| *found == url())
     }
 
     #[test]
@@ -488,7 +642,40 @@ mod tests {
     #[test]
     fn other_codes_are_ignored() {
         let other = render("https://example.com/not-fido", 6, 0, 255, false);
-        assert!(find(&other).is_none());
+        let (url, sighting) = find(&other).unwrap();
+        assert!(url.is_none());
+        // Still marked, in the colour of other codes.
+        assert!(!sighting.unwrap().fido);
+    }
+
+    #[test]
+    fn the_code_read_is_framed_and_marked() {
+        let image = render(&url(), 6, 0, 255, false);
+        let (_, sighting) = find(&image).unwrap();
+        let sighting = sighting.unwrap();
+        assert!(sighting.fido);
+        let [top_left, top_right, bottom_right, bottom_left] =
+            sighting.corners;
+        assert!(top_left.0 < top_right.0 && top_left.1 < bottom_left.1);
+        assert!(
+            bottom_right.0 > bottom_left.0 && bottom_right.1 > top_right.1
+        );
+        #[allow(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
+        let (x, y) = (top_left.0.max(0.0) as u32, top_left.1.max(0.0) as u32);
+        let marked = picture(&image, Some(&sighting));
+        assert_eq!(
+            *marked.get_pixel(x, y),
+            PASSKEY_GREEN,
+            "{sighting:?} {}x{}",
+            image.width(),
+            image.height()
+        );
+        let plain = picture(&image, None);
+        assert_ne!(*plain.get_pixel(x, y), PASSKEY_GREEN);
     }
 
     #[test]

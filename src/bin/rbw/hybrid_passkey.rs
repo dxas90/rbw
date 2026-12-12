@@ -120,13 +120,11 @@ impl Vault {
         if !options.allow_credentials.is_empty() && allowed.is_empty() {
             return Err(WebauthnCError::InvalidAssertion);
         }
-        let value = tokio::task::block_in_place(|| {
-            passkey::hybrid_assert(
-                &self.args,
-                &options.rp_id,
-                &hash,
-                &allowed,
-            )
+        let (args, rp) = (self.args.clone(), options.rp_id.clone());
+        let value = tokio::task::block_in_place(move || {
+            off_ui(move || {
+                passkey::hybrid_assert(&args, &rp, &hash, &allowed)
+            })
         })
         .map_err(|error| {
             if was_cancelled(&error) {
@@ -207,6 +205,14 @@ pub fn choose(
     rp: &str,
     items: &[(String, Option<String>)],
 ) -> anyhow::Result<usize> {
+    let (rp, items) = (rp.to_owned(), items.to_vec());
+    on_ui(move || choose_here(&rp, &items))
+}
+
+fn choose_here(
+    rp: &str,
+    items: &[(String, Option<String>)],
+) -> anyhow::Result<usize> {
     let config = rbw::config::Config::load()?;
     let mode = rbw::unlock_ui::resolve(ui_mode(&config))?;
     if mode == rbw::config::UnlockUi::Pinentry {
@@ -281,13 +287,89 @@ fn apply_status() {
     });
 }
 
+// Work the window's thread hands to it while it runs a step elsewhere:
+// prompts (GTK only works on the thread that opened the window).
+type UiJob = Box<dyn FnOnce() + Send>;
+static UI_JOBS: std::sync::Mutex<Option<std::sync::mpsc::Sender<UiJob>>> =
+    std::sync::Mutex::new(None);
+
+fn owns_window() -> bool {
+    WINDOW.with(|window| window.borrow().is_some())
+}
+
+/// Run `job` on the thread of the window: here when this is it, or when no
+/// step runs elsewhere.
+fn on_ui<T: Send + 'static>(
+    job: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    let jobs = UI_JOBS.lock().ok().and_then(|jobs| jobs.clone());
+    let Some(jobs) = jobs.filter(|_| !owns_window()) else {
+        return job();
+    };
+    let (reply, answer) = std::sync::mpsc::sync_channel(1);
+    let job: UiJob = Box::new(move || {
+        let _ = reply.send(job());
+    });
+    if let Err(std::sync::mpsc::SendError(job)) = jobs.send(job) {
+        job();
+    }
+    // The window's thread drops the job when the sign-in was cancelled.
+    answer
+        .recv()
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("sign-in cancelled")))
+}
+
+/// Run a blocking step (the agent, the vault, the password check) on another
+/// thread, so the window keeps drawing and answering meanwhile and runs the
+/// prompts the step asks for. Without a window, runs it here.
+fn off_ui<T: Send + 'static>(
+    step: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    if !owns_window() {
+        return step();
+    }
+    let (jobs, queue) = std::sync::mpsc::channel::<UiJob>();
+    if let Ok(mut slot) = UI_JOBS.lock() {
+        *slot = Some(jobs);
+    }
+    let worker = std::thread::spawn(step);
+    let result = loop {
+        while let Ok(job) = queue.try_recv() {
+            job();
+        }
+        if worker.is_finished() {
+            break worker.join().unwrap_or_else(|_| {
+                Err(anyhow::anyhow!("sign-in step failed"))
+            });
+        }
+        apply_status();
+        let open = WINDOW.with(|window| {
+            window
+                .borrow()
+                .as_ref()
+                .is_none_or(|window| window.tick().is_ok())
+        });
+        if !open {
+            // The step goes on alone until the process ends; nothing it
+            // does reaches the other device any more.
+            USER_CANCELLED.store(true, std::sync::atomic::Ordering::SeqCst);
+            break Err(anyhow::anyhow!("sign-in cancelled"));
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    };
+    if let Ok(mut slot) = UI_JOBS.lock() {
+        *slot = None;
+    }
+    result
+}
+
 /// Keep the window alive while the sign-in waits on the network, and end the
 /// wait when the user closes it. Never ends without a window.
 async fn keep_window_alive() {
     if WINDOW.with(|window| window.borrow().is_none()) {
         std::future::pending::<()>().await;
     }
-    let mut interval = tokio::time::interval(Duration::from_millis(50));
+    let mut interval = tokio::time::interval(Duration::from_millis(16));
     loop {
         interval.tick().await;
         apply_status();
@@ -320,21 +402,67 @@ fn notice(summary: &str, body: &str, last: bool) {
         status(summary, body, None);
     }
     let expire = if last { 10_000 } else { 60_000 };
-    NOTICE.store(
-        rbw::desktop::notify_replace(
-            NOTICE.load(SeqCst),
-            summary,
-            body,
-            expire,
-        ),
-        SeqCst,
-    );
+    let Ok(mut notifier) = NOTIFIER.lock() else {
+        return;
+    };
+    // Each one opens a D-Bus connection: not on the window's thread, where it
+    // would stall the window at every step.
+    let (sender, _) = notifier.get_or_insert_with(|| {
+        let (sender, queue) =
+            std::sync::mpsc::channel::<(String, String, i32)>();
+        let thread = std::thread::spawn(move || {
+            while let Ok(mut next) = queue.recv() {
+                // Only the latest state matters.
+                while let Ok(later) = queue.try_recv() {
+                    next = later;
+                }
+                let (summary, body, expire) = next;
+                NOTICE.store(
+                    rbw::desktop::notify_replace(
+                        NOTICE.load(SeqCst),
+                        &summary,
+                        &body,
+                        expire,
+                    ),
+                    SeqCst,
+                );
+            }
+        });
+        (sender, thread)
+    });
+    let _ = sender.send((summary.to_owned(), body.to_owned(), expire));
+}
+
+type Notifier = (
+    std::sync::mpsc::Sender<(String, String, i32)>,
+    std::thread::JoinHandle<()>,
+);
+static NOTIFIER: std::sync::Mutex<Option<Notifier>> =
+    std::sync::Mutex::new(None);
+
+/// Wait until the last notification is out, before the process ends.
+fn flush_notices() {
+    let notifier = NOTIFIER.lock().ok().and_then(|mut slot| slot.take());
+    if let Some((sender, thread)) = notifier {
+        drop(sender);
+        let _ = thread.join();
+    }
 }
 
 static JUST_UNLOCKED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 pub fn verify_user(
+    rp: &str,
+    name: &str,
+    user: Option<&str>,
+) -> anyhow::Result<()> {
+    let (rp, name, user) =
+        (rp.to_owned(), name.to_owned(), user.map(str::to_owned));
+    on_ui(move || verify_user_here(&rp, &name, user.as_deref()))
+}
+
+fn verify_user_here(
     rp: &str,
     name: &str,
     user: Option<&str>,
@@ -429,6 +557,40 @@ pub fn verify_user(
     actions::verify_master_password(&password)
 }
 
+/// What a QR code says, for the user: what the other device asks for, how
+/// old the code is (it expires after a few minutes), how many tunnel servers
+/// it knows and whether it offers linking. Never its secret.
+fn describe_qr(
+    info: &webauthn_authenticator_rs::cable::QrInfo,
+    now: std::time::SystemTime,
+) -> String {
+    let mut parts = vec![match info.request_type {
+        CableRequestType::GetAssertion => "sign-in request".to_owned(),
+        CableRequestType::MakeCredential
+        | CableRequestType::DiscoverableMakeCredential => {
+            "request to create a passkey".to_owned()
+        }
+    }];
+    // A clock ahead of ours counts as now.
+    let age = now
+        .duration_since(info.timestamp)
+        .unwrap_or_default()
+        .as_secs();
+    parts.push(match age {
+        0..5 => "made just now".to_owned(),
+        5..120 => format!("made {age} s ago"),
+        _ => format!("made {} min ago, it may have expired", age / 60),
+    });
+    parts.push(match info.known_domains_count {
+        1 => "1 tunnel server".to_owned(),
+        count => format!("{count} tunnel servers"),
+    });
+    if info.supports_linking_info {
+        parts.push("offers linking".to_owned());
+    }
+    parts.join(" \u{b7} ")
+}
+
 /// Where the QR payload of the other device comes from.
 pub enum Source {
     /// Standard input, or a hidden prompt when started from a terminal.
@@ -482,11 +644,31 @@ fn open_preview() -> Option<crate::hybrid_qr::Preview> {
         UnlockUi::Gtk => {}
         _ => return None,
     }
-    rbw::unlock_ui::Preview::open(
-        "Hold the other device's screen with the QR code up to the camera.",
-    )
-    .ok()
-    .map(crate::hybrid_qr::Preview::Window)
+    rbw::unlock_ui::Preview::open(CAMERA_HINT)
+        .ok()
+        .map(crate::hybrid_qr::Preview::Window)
+}
+
+const CAMERA_HINT: &str =
+    "Hold the other device's screen with the QR code up to the camera.";
+
+/// Whether the camera preview will be a window: then it opens before the
+/// unlock, which takes it over. A terminal preview opens after the unlock,
+/// whose prompt it would otherwise draw over.
+fn wants_window() -> bool {
+    use rbw::config::UnlockUi;
+    let Ok(config) = rbw::config::Config::load() else {
+        return false;
+    };
+    let display = std::env::var_os("WAYLAND_DISPLAY").is_some()
+        || std::env::var_os("DISPLAY").is_some();
+    match ui_mode(&config) {
+        UnlockUi::Gtk => true,
+        UnlockUi::Auto => {
+            display && !crate::hybrid_qr::KittyPreview::available(false)
+        }
+        _ => false,
+    }
 }
 
 fn read_payload() -> anyhow::Result<zeroize::Zeroizing<String>> {
@@ -595,6 +777,7 @@ pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
                 Some(true),
             );
             finish_window(true);
+            flush_notices();
             Ok(())
         }
         Err(err) => {
@@ -615,6 +798,7 @@ pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
                 );
                 // The window just goes.
                 WINDOW.with(|window| window.borrow_mut().take());
+                flush_notices();
                 // Already said; the exit status is the usual one for an
                 // interrupt, and main prints nothing more.
                 return Err(crate::commands::ChildExit(130).into());
@@ -623,16 +807,37 @@ pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
             notice("Passkey sign-in failed", &detail, true);
             status("Passkey sign-in failed", &detail, Some(false));
             finish_window(false);
+            flush_notices();
             Err(err)
         }
     }
 }
 
 fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
+    // A camera window opens first and is the only window of the sign-in:
+    // the unlock below, the choice of passkey and the approval take it over.
+    if matches!(source, Source::Camera(_)) && wants_window() {
+        if let Ok(window) = rbw::unlock_ui::Preview::open(CAMERA_HINT) {
+            WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
+        }
+    }
     // Unlock first, before the QR code is read: the other device only waits a
     // short while for the answer, and a locked vault fails the request.
     let was_locked = crate::commands::unlocked().is_err();
-    crate::commands::unlock(None, None)?;
+    if was_locked && owns_window() {
+        status("Passkey sign-in", "Unlocking the vault\u{2026}", None);
+        // Ask here, in the window; the agent's unlock (key derivation,
+        // maybe a sync) runs elsewhere while the window shows it.
+        let (password, totp) = crate::commands::unlock_credentials()?;
+        status("Passkey sign-in", "Unlocking the vault\u{2026}", None);
+        if password.is_some() {
+            off_ui(move || crate::commands::unlock(password, totp))?;
+        } else {
+            crate::commands::unlock(None, totp)?;
+        }
+    } else {
+        crate::commands::unlock(None, None)?;
+    }
     // Having just unlocked is the proof the approval would ask for again.
     JUST_UNLOCKED.store(was_locked, std::sync::atomic::Ordering::SeqCst);
     // The upstream transport traces protocol frames and QR-derived state.
@@ -648,6 +853,24 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
     );
     let url = match source {
         Source::Image(path) => crate::hybrid_qr::from_image_file(&path)?,
+        Source::Camera(device) if owns_window() => {
+            eprintln!("Hold the QR code in front of {device}...");
+            let mut window = WINDOW
+                .with(|slot| slot.borrow_mut().take())
+                .context("the sign-in window is gone")?;
+            window.camera();
+            let mut preview = crate::hybrid_qr::Preview::Window(window);
+            let url = crate::hybrid_qr::from_camera(
+                &device,
+                CAMERA_TIMEOUT,
+                Some(&mut preview),
+            );
+            // Back first: a cancelled scan ends with the window as well.
+            if let Some(window) = preview.into_window() {
+                WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
+            }
+            url?
+        }
         Source::Camera(device) => {
             eprintln!("Hold the QR code in front of {device}...");
             let mut preview = open_preview();
@@ -662,11 +885,6 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
                 preview.and_then(crate::hybrid_qr::Preview::into_window)
             {
                 WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
-                status(
-                    "Passkey sign-in",
-                    "QR code found. Connecting to the other device\u{2026}",
-                    None,
-                );
             }
             url
         }
@@ -675,6 +893,27 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
     anyhow::ensure!(
         url.len() <= 4096 && url.trim().starts_with("FIDO:/"),
         "expected a FIDO URL"
+    );
+    let info = webauthn_authenticator_rs::cable::qr_info(url.trim())
+        .map_err(|_| {
+            anyhow::anyhow!("the QR code is not a valid passkey request")
+        })?;
+    let about = describe_qr(&info, std::time::SystemTime::now());
+    let color = style::stderr_color();
+    eprintln!(
+        "{} {}",
+        style::dim("QR code", color),
+        style::uri(&about, color)
+    );
+    // rbw holds passkeys but cannot make one for the other device.
+    anyhow::ensure!(
+        info.request_type == CableRequestType::GetAssertion,
+        "the other device wants to create a passkey; rbw can only sign in with one"
+    );
+    status(
+        "Passkey sign-in",
+        &format!("QR code: {about}\nConnecting to the other device\u{2026}"),
+        None,
     );
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
@@ -723,6 +962,37 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn qr_description_has_what_age_and_servers_but_no_secret() {
+        use std::time::{Duration, SystemTime};
+        use webauthn_authenticator_rs::cable::QrInfo;
+        use webauthn_authenticator_rs::types::CableRequestType;
+        let made = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let info = QrInfo {
+            request_type: CableRequestType::GetAssertion,
+            known_domains_count: 2,
+            timestamp: made,
+            supports_linking_info: true,
+        };
+        assert_eq!(
+            super::describe_qr(&info, made + Duration::from_secs(42)),
+            "sign-in request \u{b7} made 42 s ago \u{b7} 2 tunnel servers \u{b7} offers linking"
+        );
+        let old = QrInfo {
+            request_type: CableRequestType::MakeCredential,
+            known_domains_count: 1,
+            supports_linking_info: false,
+            ..info
+        };
+        assert_eq!(
+            super::describe_qr(&old, made + Duration::from_secs(300)),
+            "request to create a passkey \u{b7} made 5 min ago, it may have expired \u{b7} 1 tunnel server"
+        );
+        // A clock ahead of ours.
+        assert!(super::describe_qr(&info, made - Duration::from_secs(9))
+            .contains("made just now"));
+    }
+
     #[test]
     fn approval_title_names_site_entry_and_account() {
         let title = super::approval_title(

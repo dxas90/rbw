@@ -6,8 +6,9 @@ use std::cell::{Cell, OnceCell};
 use std::ffi::CStr;
 use std::rc::Rc;
 
-/// The window of a running preview. A passkey approval takes it over
-/// instead of opening a second window, and hands it back afterwards.
+/// The window of a running preview. An unlock, a passkey choice or approval
+/// takes it over instead of opening a second window, and hands it back
+/// afterwards.
 #[derive(Clone)]
 struct Host {
     window: gtk::Window,
@@ -128,10 +129,9 @@ impl GtkDialog {
         gtk::init().context("could not open GTK unlock window")?;
         let application = application()?;
         let passkey = if login { None } else { super::take_passkey() };
-        // One window for the whole passkey sign-in: borrow the preview's.
-        let host = passkey
-            .as_ref()
-            .and_then(|_| HOST.with(|host| host.borrow().clone()));
+        // One window for the whole passkey sign-in: its unlock and approval
+        // borrow the preview's.
+        let host = HOST.with(|host| host.borrow().clone());
         let window = host.as_ref().map_or_else(
             || {
                 gtk::Window::builder()
@@ -516,13 +516,20 @@ pub(super) fn choose(
 ) -> anyhow::Result<usize> {
     gtk::init().context("could not open GTK window")?;
     let application = application()?;
-    let window = gtk::Window::builder()
-        .application(&application)
-        .modal(true)
-        .resizable(false)
-        .title("Passkey login requested")
-        .default_width(460)
-        .build();
+    // In a sign-in that already has a window, the choice takes it over.
+    let host = HOST.with(|host| host.borrow().clone());
+    let window = host.as_ref().map_or_else(
+        || {
+            gtk::Window::builder()
+                .application(&application)
+                .modal(true)
+                .resizable(false)
+                .title("Passkey login requested")
+                .default_width(460)
+                .build()
+        },
+        |host| host.window.clone(),
+    );
     window.set_icon_name(Some("rbw"));
     let header = gtk::HeaderBar::new();
     header.set_show_title_buttons(false);
@@ -578,9 +585,16 @@ pub(super) fn choose(
         .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
     body.append(&scroll);
+    if host.is_some() {
+        // The size of the preview it replaces: the window keeps still.
+        body.set_size_request(640, 420);
+    }
     window.set_child(Some(&body));
     let chosen = Rc::new(Cell::new(None::<usize>));
-    let cancel = Rc::new(Cell::new(false));
+    let cancel = host.as_ref().map_or_else(
+        || Rc::new(Cell::new(false)),
+        |host| host.cancel.clone(),
+    );
     let signal = chosen.clone();
     list.connect_row_activated(move |_, row| {
         signal.set(usize::try_from(row.index()).ok());
@@ -595,22 +609,26 @@ pub(super) fn choose(
     });
     let signal = cancel.clone();
     cancel_button.connect_clicked(move |_| signal.set(true));
-    let signal = cancel.clone();
-    window.connect_close_request(move |_| {
-        signal.set(true);
-        gtk::glib::Propagation::Stop
-    });
-    let keys = gtk::EventControllerKey::new();
-    let signal = cancel.clone();
-    keys.connect_key_pressed(move |_, key, _, _| {
-        if key == gtk::gdk::Key::Escape {
+    // A borrowed window already cancels on close, Escape and Ctrl+C.
+    if host.is_none() {
+        let signal = cancel.clone();
+        window.connect_close_request(move |_| {
             signal.set(true);
             gtk::glib::Propagation::Stop
-        } else {
-            gtk::glib::Propagation::Proceed
-        }
-    });
-    window.add_controller(keys);
+        });
+        let keys = gtk::EventControllerKey::new();
+        let signal = cancel.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk::gdk::Key::Escape {
+                signal.set(true);
+                gtk::glib::Propagation::Stop
+            } else {
+                gtk::glib::Propagation::Proceed
+            }
+        });
+        window.add_controller(keys);
+    }
+    window.set_title(Some("Passkey login requested"));
     window.present();
     list.grab_focus();
     let deadline = std::time::Instant::now() + timeout;
@@ -627,7 +645,13 @@ pub(super) fn choose(
         }
         std::thread::sleep(std::time::Duration::from_millis(16));
     };
-    window.destroy();
+    if let Some(host) = host {
+        // Give the preview its window back.
+        host.window.set_titlebar(Some(&host.header));
+        host.window.set_child(Some(&host.body));
+    } else {
+        window.destroy();
+    }
     pump();
     result
 }
@@ -643,6 +667,8 @@ pub struct Preview {
     hint: gtk::Label,
     cancel_button: gtk::Button,
     cancel: Rc<Cell<bool>>,
+    // What the camera page says, to show again when it comes back.
+    camera_hint: String,
 }
 
 impl Preview {
@@ -734,7 +760,19 @@ impl Preview {
             hint: label,
             cancel_button,
             cancel,
+            camera_hint: hint.to_owned(),
         })
+    }
+
+    /// Show the camera's pictures again, after a state (the window can open
+    /// on the unlock, before the camera starts).
+    pub fn camera(&mut self) {
+        self.window.set_title(Some("Scan the QR code"));
+        self.hint.set_text(&self.camera_hint);
+        self.spinner.set_spinning(false);
+        self.cancel_button.set_label("Cancel");
+        self.stack.set_visible_child_name("camera");
+        pump();
     }
 
     /// Replace the camera's pictures with a state: a `title` with the
@@ -784,24 +822,20 @@ impl Preview {
         }
     }
 
-    /// Show one grey picture. Fails once the user closed the window.
+    /// Show one picture (8-bit RGB). Fails once the user closed the window.
     pub fn show(
         &mut self,
         width: u32,
         height: u32,
-        luma: &[u8],
+        rgb: &[u8],
     ) -> anyhow::Result<()> {
-        let rgb: Vec<u8> = luma
-            .iter()
-            .flat_map(|value| [*value, *value, *value])
-            .collect();
         let stride = usize::try_from(width)? * 3;
         anyhow::ensure!(rgb.len() == stride * usize::try_from(height)?);
         let texture = gtk::gdk::MemoryTexture::new(
             i32::try_from(width)?,
             i32::try_from(height)?,
             gtk::gdk::MemoryFormat::R8g8b8,
-            &gtk::glib::Bytes::from_owned(rgb),
+            &gtk::glib::Bytes::from(rgb),
             stride,
         );
         self.picture.set_paintable(Some(&texture));

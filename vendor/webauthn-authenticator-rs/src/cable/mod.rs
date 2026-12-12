@@ -319,7 +319,12 @@ mod tunnel;
 
 use std::collections::BTreeMap;
 
-pub use self::{base10::DecodeError, btle::Advertiser, tunnel::get_domain};
+pub use self::{
+    base10::DecodeError,
+    btle::Advertiser,
+    handshake::{qr_info, QrInfo},
+    tunnel::get_domain,
+};
 use tokio_tungstenite::tungstenite::http::uri::Builder;
 
 use crate::{
