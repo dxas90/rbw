@@ -46,7 +46,55 @@ pub fn gpg_import() -> anyhow::Result<()> {
         }
     }
     anyhow::ensure!(!keys.is_empty(), "the vault has no GPG keys");
-    rbw::gpg::import_public_keys(None, &keys)
+    rbw::gpg::import_public_keys(None, &keys)?;
+    learn_cards();
+    Ok(())
+}
+
+/// Has gpg-agent learn every card rbw-agent offers, so each key gets a stub
+/// that points at its card. scdaemon serves one card at a time (the one
+/// `gpg --card-status` shows), and gpg-agent only learns that one on its
+/// own. Without `--force`, so a key gpg-agent already holds itself is never
+/// replaced by a stub.
+fn learn_cards() {
+    let Ok(config) = rbw::config::Config::load() else {
+        return;
+    };
+    if !config.gpg_card.enable {
+        return;
+    }
+    let cards: Vec<rbw::openpgp_card::CardInfo> =
+        std::fs::read(rbw::dirs::gpg_cards_file())
+            .ok()
+            .and_then(|json| serde_json::from_slice(&json).ok())
+            .unwrap_or_default();
+    for card in cards.iter().take(usize::from(config.gpg_card.cards())) {
+        let serial = card_serial(card);
+        let learned = std::process::Command::new("gpg-connect-agent")
+            .args([&format!("scd switchcard {serial}"), "learn", "/bye"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .output();
+        match learned {
+            Ok(output)
+                if output.status.success()
+                    && !String::from_utf8_lossy(&output.stdout)
+                        .lines()
+                        .any(|line| line.starts_with("ERR")) =>
+            {
+                println!("learned card {serial}  {}", card.holder);
+            }
+            _ => eprintln!(
+                "rbw gpg: gpg-agent could not learn card {serial} (is pcscd \
+                 running and scdaemon set to disable-ccid?)"
+            ),
+        }
+    }
+}
+
+/// The card's application id, as GnuPG names it.
+fn card_serial(card: &rbw::openpgp_card::CardInfo) -> String {
+    format!("D276000124010304FF00{}0000", rbw::gpg::hex(&card.serial()))
 }
 
 /// Lists the cards rbw-agent offers (as it last read them from the vault).
@@ -75,8 +123,8 @@ pub fn gpg_cards() -> anyhow::Result<()> {
         };
         let offered = index < usize::from(config.gpg_card.cards());
         println!(
-            "D276000124010304FF00{}0000  {}  (port {}{})",
-            rbw::gpg::hex(&card.serial()),
+            "{}  {}  (port {}{})",
+            card_serial(card),
             card.holder,
             port.saturating_add(offset),
             if offered {

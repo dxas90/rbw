@@ -8,6 +8,8 @@
   `SSH_AUTH_SOCK` pointing at it) and its virtual GPG cards (count, ports,
   pcscd connected); its JSON has them under `agent.ssh_agent` and
   `agent.gpg_card`.
+* `rbw gpg import` has gpg-agent learn every virtual card, so each key
+  gets its stub; `gpg --card-status` only learns the card scdaemon shows.
 * rbw reads the item data that Keyguard keeps in custom fields, and has its
   own field for each kind (`docs/special-custom-fields.md`): tags
   (`dev.pschmitt.rbw.tag`, Keyguard's `Tag`), an icon, an SSH key's

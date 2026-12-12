@@ -97,15 +97,22 @@ gpg needs the public keys in its keyring, and gpg-agent needs to know which
 card holds which key:
 
 ```sh
-rbw gpg import       # the vault keys' public keys, trusted ultimately
-gpg --card-status    # once per card: gpg-agent remembers the card
+rbw gpg import       # the public keys, trusted ultimately; learns every card
 rbw gpg cards        # the cards rbw-agent offers, and their ports
 ```
 
-`gpg --card-status` shows one card; `gpg-connect-agent 'scd serialno
---all' /bye` lists all. From then on, gpg asks for the card's PIN (your
-master password) when it signs or decrypts; gpg-agent may cache it like
-the PIN of any card. The card stays unlocked until scdaemon resets it.
+`rbw gpg import` also has gpg-agent learn each card, so every key gets a
+stub that points at its card. scdaemon serves one card at a time:
+`gpg --card-status` shows only that one, and learns only that one, so with
+several cards run `rbw gpg import` again rather than `gpg --card-status`
+after adding a key. `gpg-connect-agent 'scd getinfo all_active_apps' /bye`
+lists every card scdaemon sees. From then on, gpg asks for the card's PIN
+(your master password) when it signs or decrypts; gpg-agent may cache it
+like the PIN of any card. The card stays unlocked until scdaemon resets it.
+
+pcscd lets only an active local session use the cards (polkit): over SSH,
+gpg works with them only through a gpg-agent that was started in your
+desktop session, as the systemd user socket does.
 
 A key that gpg-agent holds itself (one you imported with its secret key)
 stays gpg-agent's: it uses its own copy before a card. To use the card
@@ -115,8 +122,9 @@ instead, remove the local secret key from gpg-agent.
 
 - rbw-agent listens on 127.0.0.1, one port per card, and pcscd's vpcd
   reader connects to it. It only talks to pcscd (root, or its own
-  `pcscd` user) and your own user; other local users are refused. Like with a plugged-in YubiKey, anyone who
-  can use pcscd sees the cards, and the PIN guards them.
+  `pcscd` user) and your own user; other local users are refused. Like
+  with a plugged-in YubiKey, anyone who can use pcscd sees the cards, and
+  the PIN guards them.
 - The cards are there while the vault is locked: rbw-agent keeps their
   public data in its cache directory (`gpg-cards.json`) and reads it from
   the vault again after each unlock and sync.
