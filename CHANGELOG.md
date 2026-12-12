@@ -4,6 +4,10 @@
 
 ### Added
 
+* `rbw status` shows rbw-agent's SSH agent (socket listening,
+  `SSH_AUTH_SOCK` pointing at it) and its virtual GPG cards (count, ports,
+  pcscd connected); its JSON has them under `agent.ssh_agent` and
+  `agent.gpg_card`.
 * rbw reads the item data that Keyguard keeps in custom fields, and has its
   own field for each kind (`docs/special-custom-fields.md`): tags
   (`dev.pschmitt.rbw.tag`, Keyguard's `Tag`), an icon, an SSH key's

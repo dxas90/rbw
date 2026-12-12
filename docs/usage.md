@@ -46,7 +46,11 @@ An account that is already configured can also sign in on its first
 
 `rbw status` shows the rbw version, whether the agent is running, and one
 line per configured account: lock state, email, item count and last sync
-time. `rbw status --full` adds the agent's lock timeout and sync interval and,
+time. While the agent runs, it also shows its SSH agent (whether the socket
+listens and whether `SSH_AUTH_SOCK` points at it) and, with `gpgCard.enable`,
+its virtual GPG cards (how many, and whether pcscd is connected to them;
+`docs/gpg.md`). `rbw status --full` adds the SSH socket path, each card's
+port, holder and fingerprints, the agent's lock timeout and sync interval and,
 for every account, its server, unlock policy and the contents of the local
 database (item count by type, folders, collections, organizations). It never
 prompts, never starts the agent and never unlocks anything. `--json` prints
