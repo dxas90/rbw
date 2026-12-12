@@ -849,6 +849,33 @@ let
                 Honour and write item links: rbw's `dev.pschmitt.rbw.link.N`,
                 and with `keyguardCompat` Keyguard's `keyguard.link.N`.
               '';
+              tags = feature ''
+                Tags: rbw's `dev.pschmitt.rbw.tag` fields (and Keyguard's `Tag`).
+              '';
+              icon = feature ''
+                An item's icon: `dev.pschmitt.rbw.icon` (and Keyguard's
+                `Custom Icon Name`).
+              '';
+              sshCertificate = feature ''
+                An SSH key's certificate: `dev.pschmitt.rbw.ssh.certificate`
+                (and Keyguard's `keyguard.ssh.certificate`).
+              '';
+              sshBookmarks = feature ''
+                An SSH key's bookmarks: `dev.pschmitt.rbw.ssh.bookmark.<label>`
+                (and Keyguard's text fields with an `ssh://` value).
+              '';
+              passkeyPrf = feature ''
+                The PRF secrets of passkeys: `dev.pschmitt.rbw.passkey.prf` (and
+                Keyguard's `keyguard.passkeys`).
+              '';
+              gpgKey = feature ''
+                A GPG key in a secure note: `dev.pschmitt.rbw.gpg.*` (and
+                Keyguard's `keyguard.gpg.*`).
+              '';
+              environment = feature ''
+                An environment in a secure note: `dev.pschmitt.rbw.environment`
+                (and Keyguard's `keyguard.environment`).
+              '';
               keyguardCompat = mkOption {
                 type = types.submodule {
                   options = {
@@ -857,6 +884,13 @@ let
                       Keyguard's item links, `keyguard.link.N` (also need
                       `features.links`).
                     '';
+                    tags = feature "Keyguard's `Tag` fields (also needs `features.tags`).";
+                    icon = feature "Keyguard's `Custom Icon Name` (also needs `features.icon`).";
+                    sshCertificate = feature "Keyguard's `keyguard.ssh.certificate` (also needs `features.sshCertificate`).";
+                    sshBookmarks = feature "Keyguard's SSH bookmarks (text fields with an `ssh://` value) (also needs `features.sshBookmarks`).";
+                    passkeyPrf = feature "Keyguard's `keyguard.passkeys` (also needs `features.passkeyPrf`).";
+                    gpgKey = feature "Keyguard's `keyguard.gpg.*` fields (also needs `features.gpgKey`).";
+                    environment = feature "Keyguard's `keyguard.environment` (also needs `features.environment`).";
                   };
                 };
                 default = { };

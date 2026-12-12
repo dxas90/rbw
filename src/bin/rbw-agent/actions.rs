@@ -2883,6 +2883,54 @@ pub async fn subscribe_to_notifications(
 // The decrypted value of the first custom field of `entry` named `wanted`:
 // `None` without such a field, `Some(None)` when it has no value or the
 // value fails to decrypt.
+/// The item data an SSH key's custom fields carry
+/// (`rbw::item_fields`), read with the `features` switches.
+async fn ssh_key_item_data(
+    state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+    environment: &rbw::protocol::Environment,
+    entry: &rbw::db::Entry,
+    account: &rbw::config::Account,
+    features: &rbw::config::FeaturesConfig,
+) -> rbw::item_fields::ItemData {
+    let mut fields = Vec::with_capacity(entry.fields.len());
+    for field in &entry.fields {
+        let mut plain = [String::new(), String::new()];
+        for (slot, encrypted) in
+            plain.iter_mut().zip([&field.name, &field.value])
+        {
+            if let Some(encrypted) = encrypted {
+                *slot = decrypt_cipher(
+                    state.clone(),
+                    environment,
+                    encrypted,
+                    entry.key.as_deref(),
+                    entry.org_id.as_deref(),
+                    None,
+                    None,
+                    account,
+                )
+                .await
+                .unwrap_or_default();
+            }
+        }
+        let [name, value] = plain;
+        fields.push(rbw::item_fields::Field {
+            name,
+            value,
+            ty: if field.linked_id.is_some() {
+                rbw::api::FieldType::Linked
+            } else {
+                field.ty.unwrap_or(rbw::api::FieldType::Linked)
+            },
+        });
+    }
+    rbw::item_fields::decode(
+        &fields,
+        rbw::item_fields::ItemType::SshKey,
+        rbw::item_fields::Switches::from_features(features),
+    )
+}
+
 async fn first_field_value(
     state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
     environment: &rbw::protocol::Environment,
@@ -3060,9 +3108,18 @@ async fn ssh_key_item_name(
 // the name becomes the identity's comment, so `ssh-add -l` shows which item
 // each key is. A name that fails to decrypt leaves the comment empty. Only
 // the keys the config's `sshAgent` selects are offered.
+/// An SSH key the agent offers: its public key, its name, and its
+/// certificate if the item has one (`dev.pschmitt.rbw.ssh.certificate`,
+/// or Keyguard's).
+pub struct SshPublicKey {
+    pub public_key: String,
+    pub name: String,
+    pub certificate: Option<String>,
+}
+
 pub async fn get_ssh_public_keys(
     state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
-) -> anyhow::Result<Vec<(String, String)>> {
+) -> anyhow::Result<Vec<SshPublicKey>> {
     let environment = {
         let state = state.lock().await;
         state.set_timeout();
@@ -3124,7 +3181,20 @@ pub async fn get_ssh_public_keys(
             )
             .await?;
 
-            pubkeys.push((plaintext, name.unwrap_or_default()));
+            let certificate = ssh_key_item_data(
+                state.clone(),
+                &environment,
+                entry,
+                &account,
+                &config.features,
+            )
+            .await
+            .ssh_certificate;
+            pubkeys.push(SshPublicKey {
+                public_key: plaintext,
+                name: name.unwrap_or_default(),
+                certificate,
+            });
         }
     }
 

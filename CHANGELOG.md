@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+### Added
+
+* rbw reads the item data that Keyguard keeps in custom fields, and has its
+  own field for each kind (`docs/special-custom-fields.md`): tags
+  (`dev.pschmitt.rbw.tag`, Keyguard's `Tag`), an icon, an SSH key's
+  certificate and bookmarks, the PRF secrets of passkeys, a GPG key and an
+  environment in a secure note. rbw's field wins when an item has both, and
+  long values are split into `<name>.v1.part.N` fields with a SHA-256 the way
+  Keyguard does it. `rbw show`, the TUI and the browser extension show the
+  data in sections of their own instead of the raw fields. Each kind has a
+  switch in `features`, and Keyguard's names one in `features.keyguardCompat`.
+* `rbw edit` sets this data without an editor: `--tag`, `--icon`,
+  `--ssh-certificate`, `--ssh-bookmark`, `--gpg-private-key`,
+  `--gpg-public-key`, `--gpg-fingerprint`, and an environment's variables
+  with `--env`, `--env-ref`, `--env-unset`, `--env-remove`. rbw writes its own
+  fields, and Keyguard's too when the item already has them.
+* The browser extension answers the WebAuthn `prf` extension: a passkey it
+  creates for a site that asks for PRF gets a secret, and sign-ins evaluate
+  it, also with the secrets Keyguard keeps (`keyguard.passkeys`).
+* The SSH agent offers a key's certificate (`dev.pschmitt.rbw.ssh.certificate`
+  or Keyguard's `keyguard.ssh.certificate`) next to the key.
+* `rbw env NOTE` prints a secure note's environment as `export` lines
+  (`--format dotenv|json` too), or runs a command with it: `rbw env NOTE --
+  CMD`.
+
+### Fixed
+
+* Copying a custom field in the browser extension could copy another field
+  of the item when an rbw setting field came before it.
+
 ## [2.55.0] - 2026-12-12
 
 ### Changed

@@ -7,6 +7,14 @@
     const text = atob(value.replace(/-/g, "+").replace(/_/g, "/"));
     return Uint8Array.from(text, c => c.charCodeAt(0)).buffer;
   };
+  /* PRF results are ArrayBuffers for the page, base64url in toJSON(). */
+  function extensionResults(results) {
+    const prf = results.prf;
+    if (!prf?.results) return { ...results };
+    const decoded = { first: decode(prf.results.first) };
+    if (prf.results.second) decoded.second = decode(prf.results.second);
+    return { ...results, prf: { ...prf, results: decoded } };
+  }
   function credential(value, method) {
     const data = value.response;
     const response = Object.create(method === "create" ? AuthenticatorAttestationResponse.prototype : AuthenticatorAssertionResponse.prototype);
@@ -26,7 +34,7 @@
       id: { value: value.id, enumerable: true }, rawId: { value: decode(value.rawId), enumerable: true },
       type: { value: "public-key", enumerable: true }, response: { value: response, enumerable: true },
       authenticatorAttachment: { value: "platform", enumerable: true },
-      getClientExtensionResults: { writable: true, configurable: true, value: () => value.clientExtensionResults || {} },
+      getClientExtensionResults: { writable: true, configurable: true, value: () => extensionResults(value.clientExtensionResults || {}) },
       toJSON: { writable: true, configurable: true, value: () => value },
     });
     return result;

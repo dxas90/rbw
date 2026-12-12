@@ -2687,9 +2687,26 @@ fn detail(entry: &rbw::db::Entry) -> anyhow::Result<Value> {
         }
         fido2_credentials.clear();
     }
+    // What the custom fields carry (tags, certificate, GPG key, ...), and
+    // which fields carry it, so the popup shows the data instead of them.
+    // PRF secrets never leave rbw: the popup only learns there are some.
+    let item_data = crate::item_settings::item_data(
+        &decrypted.fields,
+        &decrypted.data,
+        &crate::item_settings::features(),
+    );
+    let mut item_data_json = json!(item_data);
+    if let Some(object) = item_data_json.as_object_mut() {
+        if let Some(prf) = object.remove("passkey_prf") {
+            object.insert(
+                "passkey_prf".to_string(),
+                json!(prf.as_array().map_or(0, Vec::len)),
+            );
+        }
+    }
     // TOTP seeds are only sent when explicitly editing an item, never search.
     Ok(
-        json!({"cipher": editable, "revision": entry.revision_date, "passkeys": passkeys, "favorite": entry.favorite, "protected": entry.master_password_reprompt(), "archived": entry.archived, "attachments": decrypted.attachments, "history": decrypted.history}),
+        json!({"cipher": editable, "revision": entry.revision_date, "passkeys": passkeys, "favorite": entry.favorite, "protected": entry.master_password_reprompt(), "archived": entry.archived, "attachments": decrypted.attachments, "history": decrypted.history, "item_data": item_data_json}),
     )
 }
 

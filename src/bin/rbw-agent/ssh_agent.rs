@@ -134,16 +134,37 @@ impl ssh_agent_lib::agent::Session for SshAgent {
             .await
             .map_err(|e| ssh_agent_lib::error::AgentError::Other(e.into()))
             .and_then(|keys| {
-                keys.into_iter()
-                    .map(|(p, name)| {
-                        p.parse::<ssh_agent_lib::ssh_key::PublicKey>()
-                            .map(|pk| ssh_agent_lib::proto::Identity {
-                                credential: pk.key_data().clone().into(),
-                                comment: name,
-                            })
-                            .map_err(ssh_agent_lib::error::AgentError::other)
-                    })
-                    .collect()
+                let mut identities = Vec::new();
+                for key in keys {
+                    let pk = key
+                        .public_key
+                        .parse::<ssh_agent_lib::ssh_key::PublicKey>()
+                        .map_err(ssh_agent_lib::error::AgentError::other)?;
+                    // A key with a certificate is offered twice, the
+                    // certificate first, as ssh-add does; a certificate that
+                    // does not parse, or is for another key, is skipped.
+                    if let Some(certificate) = key
+                        .certificate
+                        .as_deref()
+                        .and_then(|c| {
+                            ssh_agent_lib::ssh_key::Certificate::from_openssh(
+                                c.trim(),
+                            )
+                            .ok()
+                        })
+                        .filter(|c| c.public_key() == pk.key_data())
+                    {
+                        identities.push(ssh_agent_lib::proto::Identity {
+                            credential: certificate.into(),
+                            comment: key.name.clone(),
+                        });
+                    }
+                    identities.push(ssh_agent_lib::proto::Identity {
+                        credential: pk.key_data().clone().into(),
+                        comment: key.name,
+                    });
+                }
+                Ok(identities)
             });
         record_ssh_agent_event("ssh_agent.identities", result.is_ok(), None)
             .await;

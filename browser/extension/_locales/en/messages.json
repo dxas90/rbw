@@ -3480,5 +3480,54 @@
   },
   "yourBlocklistAndTheItems": {
     "message": "Your blocklist and the items excluded from autofill are stored with Mozilla or Google. No vault contents or secrets are synced."
+  },
+  "tags": {
+    "message": "Tags"
+  },
+  "icon": {
+    "message": "Icon"
+  },
+  "passkeyPrf": {
+    "message": "Passkey PRF"
+  },
+  "passkeyPrfSecrets": {
+    "message": "Secrets for $P1$ passkey(s)",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "sshCertificate": {
+    "message": "Certificate"
+  },
+  "gpgKey": {
+    "message": "GPG key"
+  },
+  "publicKey": {
+    "message": "Public key"
+  },
+  "privateKey": {
+    "message": "Private key"
+  },
+  "environment": {
+    "message": "Environment"
+  },
+  "environmentReference": {
+    "message": "From another item: $P1$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "environmentUnset": {
+    "message": "Not set"
+  },
+  "environmentUnsupported": {
+    "message": "Not supported by rbw"
+  },
+  "itemDataKept": {
+    "message": "This item's tags, certificates, keys or environment are kept as they are. Change them with rbw edit."
   }
 }

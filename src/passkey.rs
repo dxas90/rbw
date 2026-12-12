@@ -97,6 +97,70 @@ pub fn sign_client_data_hash(
     (auth_data, signature.to_der().as_bytes().to_vec())
 }
 
+/// The `WebAuthn` PRF of a credential whose secret is `secret`.
+///
+/// `HMAC-SHA256(secret, salt)`, the salt being
+/// `SHA-256("WebAuthn PRF" || 0x00 || input)` (`WebAuthn` L3 §10.1.4).
+/// Keyguard stores such secrets (32 random bytes) per credential.
+pub fn prf_evaluate(secret: &[u8], input: &[u8]) -> [u8; 32] {
+    use hmac::{KeyInit as _, Mac as _};
+    use sha2::Digest as _;
+    let mut salt = sha2::Sha256::new();
+    salt.update(b"WebAuthn PRF\0");
+    salt.update(input);
+    let salt = salt.finalize();
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret)
+        .expect("HMAC takes a key of any length");
+    mac.update(&salt);
+    mac.finalize().into_bytes().into()
+}
+
+/// The `prf` client extension results of an assertion or a registration.
+///
+/// `extension` is the page's `extensions.prf` (base64url values, as the
+/// browser extension sends them), `credential` the base64url id of the
+/// credential used. `evalByCredential` wins over `eval`. `None` when the
+/// page asked for nothing to evaluate.
+pub fn prf_results(
+    secret: &[u8],
+    extension: &serde_json::Value,
+    credential: &str,
+) -> anyhow::Result<Option<serde_json::Value>> {
+    let b64url = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let values = extension["evalByCredential"]
+        .as_object()
+        .and_then(|by| {
+            by.iter()
+                .find(|(id, _)| id.trim_end_matches('=') == credential)
+                .map(|(_, values)| values)
+        })
+        .or_else(|| extension.get("eval"))
+        .filter(|values| values.is_object());
+    let Some(values) = values else {
+        return Ok(None);
+    };
+    let input = |name: &str| -> anyhow::Result<Option<Vec<u8>>> {
+        values[name]
+            .as_str()
+            .map(|value| decode(value.strip_prefix("b64.").unwrap_or(value)))
+            .transpose()
+    };
+    let first =
+        input("first")?.context("the PRF input has no first value")?;
+    let mut results = serde_json::Map::new();
+    results.insert(
+        "first".into(),
+        b64url.encode(prf_evaluate(secret, &first)).into(),
+    );
+    if let Some(second) = input("second")? {
+        results.insert(
+            "second".into(),
+            b64url.encode(prf_evaluate(secret, &second)).into(),
+        );
+    }
+    Ok(Some(serde_json::Value::Object(results)))
+}
+
 #[cfg(test)]
 mod tests {
     use p256::ecdsa::signature::Verifier as _;
@@ -120,5 +184,45 @@ mod tests {
         assert!(key.verifying_key().verify(&signed, &signature).is_ok());
         *signed.last_mut().unwrap() ^= 1;
         assert!(key.verifying_key().verify(&signed, &signature).is_err());
+    }
+
+    #[test]
+    fn prf_uses_the_webauthn_salt_and_prefers_per_credential_inputs() {
+        use base64::Engine as _;
+        use hmac::{KeyInit as _, Mac as _};
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let secret = [7_u8; 32];
+        let mut salt = sha2::Sha256::new();
+        salt.update(b"WebAuthn PRF");
+        salt.update([0]);
+        salt.update(b"one");
+        let mut mac =
+            hmac::Hmac::<sha2::Sha256>::new_from_slice(&secret).unwrap();
+        mac.update(&salt.finalize());
+        let expected: [u8; 32] = mac.finalize().into_bytes().into();
+        assert_eq!(super::prf_evaluate(&secret, b"one"), expected);
+
+        let one = b64.encode(b"one");
+        let two = b64.encode(b"two");
+        let extension = serde_json::json!({
+            "eval": {"first": one},
+            "evalByCredential": {"AAEC": {"first": two, "second": one}},
+        });
+        let mine = super::prf_results(&secret, &extension, "AAEC")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            mine["first"],
+            b64.encode(super::prf_evaluate(&secret, b"two"))
+        );
+        assert_eq!(mine["second"], b64.encode(expected));
+        let other = super::prf_results(&secret, &extension, "other")
+            .unwrap()
+            .unwrap();
+        assert_eq!(other["first"], b64.encode(expected));
+        assert!(other.get("second").is_none());
+        assert!(super::prf_results(&secret, &serde_json::json!({}), "x")
+            .unwrap()
+            .is_none());
     }
 }

@@ -637,6 +637,84 @@ impl DecryptedCipher {
     // dots, so neither the value nor its length is shown.
     // `relations` (from the live vault) replaces the raw relation fields
     // (`dev.pschmitt.rbw.follows`, `.link.N`, `keyguard.link.N`) with the entries they point at.
+    // The sections of `rbw show` for what custom fields carry: an SSH
+    // key's certificate and bookmarks, a GPG key, an environment, passkey
+    // PRF secrets.
+    fn display_item_data(data: &rbw::item_fields::ItemData, mask: bool) {
+        use rbw::item_fields::VariableSource;
+        let c = stdout_supports_color();
+        let lbl = |s: &str| style::label(&format!("{s:<12}"), c);
+        let secret =
+            |s: &str| style::secret(if mask { MASKED_SECRET } else { s }, c);
+        let section = |s: &str| style::section(s, c);
+        if data.ssh_certificate.is_some() || !data.ssh_bookmarks.is_empty() {
+            println!("\n{}", section("SSH"));
+            if let Some(certificate) = &data.ssh_certificate {
+                println!("{} {}", lbl("Certificate"), certificate.trim());
+            }
+            for bookmark in &data.ssh_bookmarks {
+                println!("{} {}", lbl(&bookmark.name), bookmark.url);
+            }
+        }
+        if let Some(key) = &data.gpg_key {
+            println!("\n{}", section("GPG KEY"));
+            if let Some(fingerprint) = &key.fingerprint {
+                println!("{} {fingerprint}", lbl("Fingerprint"));
+            }
+            if let Some(public_key) = &key.public_key {
+                println!("{}\n{}", lbl("Public key"), public_key.trim());
+            }
+            if let Some(private_key) = &key.private_key {
+                if mask {
+                    println!(
+                        "{} {}",
+                        lbl("Private key"),
+                        secret(private_key)
+                    );
+                } else {
+                    println!(
+                        "{}\n{}",
+                        lbl("Private key"),
+                        private_key.trim()
+                    );
+                }
+            }
+        }
+        if let Some(environment) = &data.environment {
+            println!("\n{}", section("ENVIRONMENT"));
+            for variable in &environment.variables {
+                let value = match &variable.source {
+                    VariableSource::Unset => style::dim("(unset)", c),
+                    VariableSource::Literal { value } => secret(value),
+                    VariableSource::Reference { item, field } => style::dim(
+                        &format!(
+                            "→ {item} {}",
+                            field.as_deref().unwrap_or("password")
+                        ),
+                        c,
+                    ),
+                    VariableSource::Unsupported => {
+                        style::dim("(not supported by rbw)", c)
+                    }
+                };
+                println!("{} {value}", lbl(&variable.name));
+            }
+        }
+        if !data.passkey_prf.is_empty() {
+            println!(
+                "{} {}",
+                lbl("Passkey PRF"),
+                style::dim(
+                    &format!(
+                        "secrets for {} passkey(s)",
+                        data.passkey_prf.len()
+                    ),
+                    c
+                )
+            );
+        }
+    }
+
     pub(super) fn display_show(
         &self,
         mask: bool,
@@ -672,6 +750,19 @@ impl DecryptedCipher {
         }
         if self.reprompt {
             println!("{} yes", lbl("Reprompt"));
+        }
+        // What rbw (or Keyguard) keeps in custom fields: shown as such,
+        // and its fields are not listed under FIELDS.
+        let item_data = crate::item_settings::item_data(
+            &self.fields,
+            &self.data,
+            &crate::item_settings::features(),
+        );
+        if !item_data.tags.is_empty() {
+            println!("{} {}", lbl("Tags"), item_data.tags.join(", "));
+        }
+        if let Some(icon) = &item_data.icon {
+            println!("{} {icon}", lbl("Icon"));
         }
 
         // Type-specific fields
@@ -890,10 +981,15 @@ impl DecryptedCipher {
             }
         }
 
+        Self::display_item_data(&item_data, mask);
+
         // Custom fields
         let fields: Vec<&DecryptedField> = self
             .fields
             .iter()
+            .enumerate()
+            .filter(|(index, _)| !item_data.fields.contains(index))
+            .map(|(_, field)| field)
             .filter(|field| relations.is_none() || !is_relation_field(field))
             .filter(|field| setting(field).is_none())
             .collect();

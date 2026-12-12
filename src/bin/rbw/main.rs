@@ -449,6 +449,7 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
             "mcp",
             "inject",
             "run",
+            "env",
             "serve",
             "version",
             "purge",
@@ -1530,6 +1531,35 @@ enum Opt {
         output: Option<std::path::PathBuf>,
     },
 
+    #[command(
+        about = "Print the environment kept in a secure note, or run a \
+            command with it",
+        long_about = "Print the environment kept in a secure note, or run a \
+            command with it\n\n\
+            The environment is the item data `dev.pschmitt.rbw.environment` \
+            (or Keyguard's `keyguard.environment`): named variables with a \
+            value of their own or the password or a field of another item, \
+            read now. Without a command it is printed as `export` lines for \
+            `eval \"$(rbw env NOTE)\"`. Change it with `rbw edit NOTE --env \
+            NAME=VALUE`, `--env-ref`, `--env-unset`, `--env-remove`."
+    )]
+    Env {
+        #[command(flatten)]
+        find_args: FindArgs,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = commands::EnvFormat::Shell,
+            help = "How to print it"
+        )]
+        format: commands::EnvFormat,
+        #[arg(
+            last = true,
+            help = "Run this command with the environment set"
+        )]
+        command: Vec<OsString>,
+    },
+
     #[command(about = "Run a command with injected values")]
     Run {
         #[arg(
@@ -1717,6 +1747,8 @@ enum Opt {
                 Repeatable; saves without opening an editor"
         )]
         settings: Vec<String>,
+        #[command(flatten)]
+        item_data: item_settings::ItemDataArgs,
     },
 
     #[command(
@@ -2828,6 +2860,7 @@ impl Opt {
                 | Self::Code { .. }
                 | Self::Inject { .. }
                 | Self::Run { .. }
+                | Self::Env { .. }
                 | Self::Add { .. }
                 | Self::Generate { name: Some(_), .. }
                 | Self::Edit { .. }
@@ -2897,6 +2930,7 @@ impl Opt {
             Self::Code { .. } => "code".to_string(),
             Self::Inject { .. } => "inject".to_string(),
             Self::Run { .. } => "run".to_string(),
+            Self::Env { .. } => "env".to_string(),
             Self::Add { .. } => "add".to_string(),
             Self::Generate { .. } => "generate".to_string(),
             Self::Edit { .. } => "edit".to_string(),
@@ -4987,13 +5021,15 @@ fn redact_guard(opt: &Opt) -> anyhow::Result<()> {
         Opt::Code { .. } => Some("code"),
         Opt::Inject { .. } => Some("inject"),
         Opt::Run { .. } => Some("run"),
+        Opt::Env { .. } => Some("env"),
         Opt::Copy { .. } => Some("copy"),
         Opt::Export { .. } => Some("export"),
         Opt::Edit {
             patch: false,
             settings,
+            item_data,
             ..
-        } if settings.is_empty() => Some("edit"),
+        } if settings.is_empty() && item_data.is_empty() => Some("edit"),
         Opt::SecretService { .. } => Some("secret-service"),
         Opt::Generate { name: Some(_), .. } => Some("generate NAME"),
         Opt::Add { generate: true, .. } => Some("add --generate"),
@@ -6073,6 +6109,24 @@ fn main() {
         Opt::Inject { input, output } => {
             commands::inject(input.as_deref(), output.as_deref())
         }
+        Opt::Env {
+            find_args,
+            format,
+            command,
+        } => commands::env(
+            find_args.needles,
+            find_args.user.as_deref(),
+            find_args.folder.as_deref(),
+            find_args.collection.as_deref(),
+            find_args.org.as_deref(),
+            find_args.ignorecase,
+            find_args.exact,
+            format,
+            &command,
+        )
+        .and_then(|status| {
+            status.map_or(Ok(()), commands::run_status_result)
+        }),
         Opt::Run { env_file, command } => commands::run(&env_file, &command)
             .and_then(commands::run_status_result),
         Opt::Add {
@@ -6172,6 +6226,7 @@ fn main() {
             from_file,
             from_file_passphrase,
             settings,
+            item_data,
         } => commands::edit(
             find_args.needles,
             find_args.user.as_deref(),
@@ -6193,6 +6248,7 @@ fn main() {
             from_file.as_deref(),
             from_file_passphrase.as_deref(),
             &settings,
+            &item_data,
         ),
         Opt::Set {
             find_args,

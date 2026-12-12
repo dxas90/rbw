@@ -262,7 +262,7 @@ pub struct EditableFido2Credential {
     pub creation_date: Option<String>,
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EditableCustomField {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -414,8 +414,22 @@ pub const CONFIG_KEYS: &[&str] = &[
     "features.sshAgentPresentField",
     "features.follows",
     "features.links",
+    "features.tags",
+    "features.icon",
+    "features.sshCertificate",
+    "features.sshBookmarks",
+    "features.passkeyPrf",
+    "features.gpgKey",
+    "features.environment",
     "features.keyguardCompat.enabled",
     "features.keyguardCompat.links",
+    "features.keyguardCompat.tags",
+    "features.keyguardCompat.icon",
+    "features.keyguardCompat.sshCertificate",
+    "features.keyguardCompat.sshBookmarks",
+    "features.keyguardCompat.passkeyPrf",
+    "features.keyguardCompat.gpgKey",
+    "features.keyguardCompat.environment",
     "passwordGen.length",
     "passwordGen.noSymbols",
     "passwordGen.onlyNumbers",

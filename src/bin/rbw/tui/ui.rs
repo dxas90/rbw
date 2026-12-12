@@ -601,6 +601,94 @@ fn secret_row(
     Line::from(spans)
 }
 
+// The detail lines of what custom fields carry for rbw or Keyguard.
+fn item_data_lines(
+    lines: &mut Vec<Line<'static>>,
+    data: &rbw::item_fields::ItemData,
+    reveal: bool,
+    query: &str,
+) {
+    use rbw::item_fields::VariableSource;
+    if !data.tags.is_empty() {
+        lines.push(row("tags", data.tags.join(", ")));
+    }
+    if let Some(icon) = &data.icon {
+        lines.push(row("icon", icon.clone()));
+    }
+    if !data.passkey_prf.is_empty() {
+        lines.push(row(
+            "passkey PRF",
+            format!("secrets for {} passkey(s)", data.passkey_prf.len()),
+        ));
+    }
+    if data.ssh_certificate.is_some() || !data.ssh_bookmarks.is_empty() {
+        lines.push(Line::raw(""));
+        lines.push(section("ssh"));
+        if let Some(certificate) = &data.ssh_certificate {
+            lines.push(row("certificate", certificate.trim().to_string()));
+        }
+        for bookmark in &data.ssh_bookmarks {
+            lines.push(row(&bookmark.name, bookmark.url.clone()));
+        }
+    }
+    if let Some(key) = &data.gpg_key {
+        lines.push(Line::raw(""));
+        lines.push(section("gpg key"));
+        if let Some(fingerprint) = &key.fingerprint {
+            lines.push(row("fingerprint", fingerprint.clone()));
+        }
+        if let Some(public_key) = &key.public_key {
+            for (i, line) in public_key.trim().lines().enumerate() {
+                lines.push(row(
+                    if i == 0 { "public key" } else { "" },
+                    line.to_string(),
+                ));
+            }
+        }
+        if let Some(private_key) = &key.private_key {
+            lines.push(secret_row(
+                "private key",
+                private_key.trim(),
+                reveal,
+                query,
+                commands::SearchField::Secret,
+                "",
+            ));
+        }
+    }
+    if let Some(environment) = &data.environment {
+        lines.push(Line::raw(""));
+        lines.push(section("environment"));
+        for variable in &environment.variables {
+            match &variable.source {
+                VariableSource::Literal { value } => {
+                    lines.push(secret_row(
+                        &variable.name,
+                        value,
+                        reveal,
+                        query,
+                        commands::SearchField::Field,
+                        "",
+                    ));
+                }
+                VariableSource::Reference { item, field } => lines.push(row(
+                    &variable.name,
+                    format!(
+                        "→ {item} {}",
+                        field.as_deref().unwrap_or("password")
+                    ),
+                )),
+                VariableSource::Unset => {
+                    lines.push(row(&variable.name, "(unset)"));
+                }
+                VariableSource::Unsupported => {
+                    lines.push(row(&variable.name, "(not supported by rbw)"));
+                }
+            }
+        }
+    }
+}
+
 #[allow(clippy::ref_option)]
 fn opt_row(
     lines: &mut Vec<Line<'static>>,
@@ -884,9 +972,20 @@ fn detail_lines_with_scope(
     // With the relations known, their raw fields (`dev.pschmitt.rbw.follows`, `.link.N`,
     // `keyguard.link.N`) are shown as the entries they point at instead.
     let relations = scope.map(|scope| &scope.relations);
+    // What the custom fields carry (tags, a certificate, a GPG key, ...) is
+    // shown as such, and those fields are left out of "custom fields".
+    let item_data = crate::item_settings::item_data(
+        &detail.fields,
+        &detail.data,
+        &crate::item_settings::features(),
+    );
+    item_data_lines(&mut lines, &item_data, reveal, query);
     let fields: Vec<&commands::DecryptedField> = detail
         .fields
         .iter()
+        .enumerate()
+        .filter(|(index, _)| !item_data.fields.contains(index))
+        .map(|(_, field)| field)
         .filter(|field| {
             relations.is_none_or(commands::EntryRelations::is_empty)
                 || !commands::is_relation_field(field)

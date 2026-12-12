@@ -141,6 +141,21 @@ the site requires user verification, and syncs with the item.
 `features.passkeySkipPasswordField: false` in the config makes rbw ignore the
 field everywhere. See [Special custom fields](special-custom-fields.md).
 
+## PRF
+
+Sites that derive a key from a passkey (the WebAuthn `prf` extension, for
+end-to-end encrypted data) get it from the browser extension like from a
+hardware key. When the extension creates a passkey for a site that asks for
+PRF, rbw gives the passkey a random 32-byte secret and keeps it in the item's
+data (`dev.pschmitt.rbw.passkey.prf`); a sign-in then answers the site's PRF
+inputs with it. rbw also uses the secrets [Keyguard](https://keyguard.dev)
+keeps (`keyguard.passkeys`), so a passkey Keyguard made gives the same
+results, and writes a new secret into Keyguard's field too when the item has
+one. A passkey without a secret, or `features.passkeyPrf: false`, tells the
+site there is no PRF. rbw never shows the secret, and the extension's editor
+keeps it unchanged. See
+[Special custom fields](special-custom-fields.md#item-data).
+
 ## Signature counter and authenticator ID
 
 `passkeyCounter` (top level of the configuration, default `false`) decides

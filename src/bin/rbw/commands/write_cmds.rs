@@ -400,6 +400,7 @@ pub fn edit(
     from_file: Option<&std::path::Path>,
     from_file_passphrase: Option<&str>,
     settings: &[String],
+    item_data: &crate::item_settings::ItemDataArgs,
 ) -> anyhow::Result<()> {
     let settings = settings
         .iter()
@@ -432,6 +433,7 @@ pub fn edit(
         force_exact,
         reprompt,
         &settings,
+        item_data,
     )
 }
 

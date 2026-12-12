@@ -382,6 +382,51 @@ In the TUI, `F` picks the login whose password the selected one follows, or
 stops following. In the extension, an item's *Related items* section has the
 same controls.
 
+## Tags, certificates, GPG keys and environments
+
+Bitwarden has no place for some things, so rbw keeps them in custom fields
+of the item, under names of its own, and reads [Keyguard](https://keyguard.dev)'s
+fields for the same things too. The fields and their format are in
+[Special custom fields](special-custom-fields.md#item-data). `rbw show`, the
+TUI and the browser extension show the data in sections of their own.
+
+Set them with flags of `rbw edit`, which save without opening an editor:
+
+```sh
+rbw edit github --tag work --tag dev         # replaces the tags
+rbw edit github --no-tags
+rbw edit github --icon World
+rbw edit 'deploy key' --ssh-certificate ~/.ssh/id_ed25519-cert.pub
+rbw edit 'deploy key' --ssh-bookmark prod=ssh://deploy@prod.example.org
+rbw edit 'signing key' --gpg-private-key key.asc --gpg-public-key key.pub.asc \
+    --gpg-fingerprint 0123456789ABCDEF0123456789ABCDEF01234567
+```
+
+A certificate or key file of `-` is read from stdin. The certificate and
+bookmarks go on an SSH key, the GPG key on a secure note.
+
+### Environments
+
+A secure note can hold an environment: named variables, each with a value
+of its own or read from another item (its password, or one of its custom
+fields) whenever it is used:
+
+```sh
+rbw edit 'api env' --env API_URL=https://api.example.org
+printf %s "$token" | rbw edit 'api env' --env API_TOKEN=-   # value from stdin
+rbw edit 'api env' --env-ref DB_PASSWORD=<item id>          # that item's password
+rbw edit 'api env' --env-ref DB_USER=<item id>#username     # its custom field "username"
+rbw edit 'api env' --env-remove API_URL
+
+eval "$(rbw env 'api env')"                 # export the variables into this shell
+rbw env 'api env' --format dotenv > .env
+rbw env 'api env' -- ./deploy.sh            # run a command with them set
+```
+
+`rbw get --field id ITEM` prints an item's id for `--env-ref`. An
+environment Keyguard made is used the same way; rbw refuses to change one
+that has variables of a kind it does not know.
+
 ## Using the official Bitwarden server
 
 *Note to users of the official Bitwarden server (at bitwarden.com)*: The

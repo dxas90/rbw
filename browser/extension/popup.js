@@ -1208,21 +1208,27 @@ async function openDetail(item, trashed = false, from) {
     }
   }
   if (detail.cipher.notes) content.append(noteField(detail.cipher.notes, item));
-  const customFields = (detail.cipher.fields || []).filter(field => !isItemSetting(field));
+  const itemData = detail.item_data || {};
+  // Fields that carry item data (tags, a certificate, a GPG key, ...) are shown as that data below.
+  const dataFields = new Set(itemData.fields || []);
+  // Each field keeps its index among all the item's fields: copying asks the host for `custom/<index>`.
+  const customFields = (detail.cipher.fields || []).map((field, index) => ({ ...field, originalIndex: index }))
+    .filter(field => !isItemSetting(field) && !dataFields.has(field.originalIndex));
   const orderedCustomFields = data.type === "card"
-    ? customFields.map((field, index) => ({ field, index })).sort((left, right) => {
-        const leftIsPin = left.field.name?.trim().toLowerCase() === "pin";
-        const rightIsPin = right.field.name?.trim().toLowerCase() === "pin";
+    ? [...customFields].sort((left, right) => {
+        const leftIsPin = left.name?.trim().toLowerCase() === "pin";
+        const rightIsPin = right.name?.trim().toLowerCase() === "pin";
         return Number(leftIsPin) - Number(rightIsPin);
-      }).map(({ field, index }) => ({ ...field, originalIndex: index }))
+      })
     : customFields;
-  for (const [i, field] of orderedCustomFields.entries()) {
-    const sourceIndex = data.type === "card" ? field.originalIndex : i;
+  for (const field of orderedCustomFields) {
+    const sourceIndex = field.originalIndex;
     // Shown as the entries they point at (relationsSection) when the host knows them.
     if (detail.relations && isRelationField(field)) continue;
     if (field.type === "linked") { content.append(detailField(field.name || t("customField"), field.linked ? t("linkedTo", fieldLabel("login", field.linked)) : t("linkedToLogin"), item, null)); continue; }
     content.append(detailField(field.name || t("customField"), field.value || "", item, copyable(`custom/${sourceIndex}`), field.type === "hidden"));
   }
+  for (const section of itemDataSections(itemData, item)) content.append(section);
   const relations = relationsSection(detail, item, trashed || detail.remote === true);
   if (relations) content.append(relations);
   if (detail.attachments?.length) {
@@ -1247,6 +1253,39 @@ async function openDetail(item, trashed = false, from) {
   $("header-favorite-label").textContent = detail.favorite ? t("unfavorite") : t("favorite");
   $("header-favorite").classList.toggle("is-favorite", detail.favorite);
   $("header-archive-label").textContent = detail.archived ? t("unarchive") : t("archive");
+}
+// What an item's custom fields carry for rbw (or Keyguard): tags, an icon, an SSH key's certificate and
+// bookmarks, a GPG key, an environment, passkey PRF secrets. The host decodes them (`detail.item_data`).
+function itemDataSections(itemData, item) {
+  const sections = [];
+  const facts = [];
+  if (itemData.tags?.length) facts.push(detailField(t("tags"), itemData.tags.join(", "), item, null));
+  if (itemData.icon) facts.push(detailField(t("icon"), itemData.icon, item, null));
+  if (itemData.passkey_prf) facts.push(detailField(t("passkeyPrf"), t("passkeyPrfSecrets", itemData.passkey_prf), item, null));
+  sections.push(...facts);
+  if (itemData.ssh_certificate || itemData.ssh_bookmarks?.length) {
+    sections.push(element("h3", "SSH"));
+    if (itemData.ssh_certificate) sections.push(detailField(t("sshCertificate"), itemData.ssh_certificate.trim(), item, null));
+    for (const bookmark of itemData.ssh_bookmarks || []) sections.push(detailField(bookmark.name, bookmark.url, item, null));
+  }
+  const gpg = itemData.gpg_key;
+  if (gpg) {
+    sections.push(element("h3", t("gpgKey")));
+    if (gpg.fingerprint) sections.push(detailField(t("fingerprint"), gpg.fingerprint, item, null));
+    if (gpg.public_key) sections.push(detailField(t("publicKey"), gpg.public_key.trim(), item, null));
+    if (gpg.private_key) sections.push(detailField(t("privateKey"), gpg.private_key.trim(), item, null, true));
+  }
+  const environment = itemData.environment;
+  if (environment) {
+    sections.push(element("h3", t("environment")));
+    for (const variable of environment.variables || []) {
+      const source = variable.source || {};
+      if (source.kind === "literal") sections.push(detailField(variable.name, source.value || "", item, null, true));
+      else if (source.kind === "reference") sections.push(detailField(variable.name, t("environmentReference", source.field || t("password")), item, null));
+      else sections.push(detailField(variable.name, source.kind === "unset" ? t("environmentUnset") : t("environmentUnsupported"), item, null));
+    }
+  }
+  return sections;
 }
 // Relation fields: rbw's `dev.pschmitt.rbw.follows` (this login's password follows another login's) and
 // `dev.pschmitt.rbw.link.N` (linked items), and the ones rbw also reads: `rbw.follows` (the old name) and
@@ -1621,7 +1660,13 @@ function editItem(fresh = false, draft = null, defaults = null) {
   if (!$("edit-uris").children.length) addUri();
   labelUriDefaults().catch(() => {});
   // rbw's own settings of the item are fields too (`dev.pschmitt.rbw.…`): known ones get a switch instead.
-  $("custom-fields").replaceChildren(); for (const field of cipher.fields || []) if (!isItemSetting(field)) addCustom(field);
+  // Item data (tags, certificates, GPG keys, environments, PRF secrets; `detail.item_data.fields`) is kept
+  // unchanged and not listed, so a save can neither break nor drop it.
+  const dataIndexes = new Set(currentDetail?.item_data?.fields || []);
+  keptFields = (currentDetail?.cipher?.fields || []).filter((_, index) => dataIndexes.has(index));
+  const kept = field => keptFields.some(other => other.name === field.name && other.value === field.value && other.type === field.type);
+  $("custom-fields").replaceChildren(); for (const field of cipher.fields || []) if (!isItemSetting(field) && !kept(field)) addCustom(field);
+  $("edit-item-data-hint").hidden = !keptFields.length;
   $("edit-passkey-skip-password").checked = itemSettingOn(cipher.fields, ITEM_SKIP_PASSWORD);
   $("edit-passkey-skip-password").closest(".switch-row").hidden = rbwFeatures.passkeySkipPasswordField === false;
   $("edit-ssh-present").value = itemSettingValue(cipher.fields, ITEM_SSH_PRESENT);
@@ -1644,7 +1689,7 @@ function editItem(fresh = false, draft = null, defaults = null) {
 // One unsaved edit survives closing the popup. The background page keeps it
 // in memory until it is saved, cancelled or restarted, or the vault locks.
 let editBase = null, editRevision = null, draftTimer;
-let removedPasskeys = new Set();
+let removedPasskeys = new Set(), keptFields = [];
 function renderEditPasskeys() {
   const content = $("edit-passkeys");
   content.replaceChildren();
@@ -1681,6 +1726,7 @@ function editorCipher() {
     const type = card.querySelector(".custom-type-select")?.value || "text";
     return { name, value: type === "boolean" ? String(card.querySelector(".custom-bool-input")?.checked === true) : card.querySelector(".custom-value-input")?.value || "", type };
   });
+  fields.push(...keptFields);
   if (rbwFeatures.passkeySkipPasswordField !== false && $("edit-passkey-skip-password").checked) fields.push({ name: ITEM_SKIP_PASSWORD, value: "true", type: "boolean" });
   if (rbwFeatures.sshAgentPresentField !== false && type === "ssh_key" && $("edit-ssh-present").value) fields.push({ name: ITEM_SSH_PRESENT, value: $("edit-ssh-present").value, type: "boolean" });
   return { name: $("edit-name").value, folder: editFolder(), notes: $("edit-notes").value || null, data, fields, ...($("edit-reprompt").checked ? { reprompt: true } : {}) };

@@ -16,6 +16,12 @@ If you're using a profile, the socket will be located at
 `ssh-add -l` lists the keys the agent offers, each with its vault item's
 name as the comment.
 
+A key whose item holds an SSH certificate (`rbw edit KEY --ssh-certificate
+FILE`, or one [Keyguard](https://keyguard.dev) added) is offered twice, the
+certificate first, as `ssh-add` does for a key with a `-cert.pub` file. A
+certificate for another key is skipped. `features.sshCertificate: false`
+turns this off; see [Special custom fields](special-custom-fields.md#item-data).
+
 ## Choosing which keys are served
 
 By default the agent offers every SSH key item of the primary account. Every

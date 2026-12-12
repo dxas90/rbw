@@ -4,12 +4,15 @@ Some things rbw knows about an item are kept on the item itself, as custom
 fields with special names. That way they sync with the item, survive every
 Bitwarden client, and can be set wherever a custom field can be set.
 
-rbw honours three kinds:
+rbw honours four kinds:
 
 - [**Settings**](#settings) for one item, such as "no master password for
   this item's passkeys".
 - [**Relations**](#relations) between items: links, and a password that
   follows another item's.
+- [**Item data**](#item-data) Bitwarden has no place for: tags, an icon, an
+  SSH key's certificate and bookmarks, the PRF secrets of passkeys, a GPG
+  key, an environment.
 - [**Keyguard's fields**](#keyguards-fields), so items edited in
   [Keyguard](https://keyguard.dev) keep working.
 
@@ -55,6 +58,59 @@ takes precedence:
 | --- | --- | --- |
 | `rbw.follows` | `dev.pschmitt.rbw.follows` | rbw replaces it with the new name the next time it changes what the item follows. |
 
+## Item data
+
+Data that Bitwarden has no field for. Each kind has rbw's own field and
+Keyguard's (see [Keyguard's fields](#keyguards-fields)); rbw reads its own
+first and Keyguard's when the item has none of its own. Each kind is read
+only on the item types listed, so a field of the same name on another item
+stays an ordinary field.
+
+| Field | On | Switch | What it holds |
+| --- | --- | --- | --- |
+| `dev.pschmitt.rbw.tag` (text, one per tag) | any item | `features.tags` | A tag. |
+| `dev.pschmitt.rbw.icon` (text) | any item | `features.icon` | The item's icon, by its KeePass icon name (`World`, `NetworkServer`, ...). |
+| `dev.pschmitt.rbw.ssh.certificate` (text) | SSH key | `features.sshCertificate` | The key's OpenSSH certificate (`ssh-ed25519-cert-v01@openssh.com AAAA...`). |
+| `dev.pschmitt.rbw.ssh.bookmark.<label>` (text) | SSH key | `features.sshBookmarks` | A host to use the key with, as an `ssh://` URL. |
+| `dev.pschmitt.rbw.passkey.prf` (hidden) | login | `features.passkeyPrf` | The PRF secrets of the item's passkeys, as JSON (below). |
+| `dev.pschmitt.rbw.gpg.privateKey` (hidden), `.publicKey` (text), `.fingerprint` (text) | secure note | `features.gpgKey` | A GPG key, ASCII-armored. |
+| `dev.pschmitt.rbw.environment` (hidden, always split) | secure note | `features.environment` | An environment: named variables, as JSON (below). |
+
+`rbw show`, the TUI and the browser extension show this data in sections of
+their own (*Tags*, *SSH*, *GPG key*, *Environment*) instead of listing the
+fields. The PRF secrets are never shown; the item only says it has some.
+
+### Long values
+
+Bitwarden refuses a field value that encrypts to more than 5,000
+characters. A longer value (a GPG key, a large environment) is split the way
+Keyguard does it: `<name>.v1.part.1`, `<name>.v1.part.2`, ... of at most
+3,500 bytes each, plus `<name>.v1.sha256` with the SHA-256 (lowercase hex)
+of the whole value. All of them have the field type of the value. An
+environment is always split, even when it is short. A group that does not
+add up (a part missing, a wrong hash) is not data: rbw leaves its fields
+as ordinary custom fields.
+
+### Formats
+
+The PRF secrets, one entry per passkey (`credentialId` as in the passkey,
+the secrets base64url without padding):
+
+```json
+{"version":1,"credentials":[{"credentialId":"...","prfSecret":"...","prfSecretWithoutUv":"..."}]}
+```
+
+An environment; a variable's `source` is `{"kind":"literal","value":"..."}`,
+`{"kind":"unset"}`, or `{"kind":"cipherField","cipherId":"<item id>","field":"password"}`
+(or `"field":"custom","name":"<field name>"`) for a value read from another
+item of the same account:
+
+```json
+{"version":1,"variables":[{"name":"API_TOKEN","source":{"kind":"literal","value":"..."}}]}
+```
+
+rbw keeps a variable of a kind it does not know as it is.
+
 ## Keyguard's fields
 
 [Keyguard](https://keyguard.dev) keeps data that Bitwarden has no field for
@@ -65,21 +121,19 @@ thing, rbw's takes precedence when an item has both:
 | Field | Switch | What rbw does with it |
 | --- | --- | --- |
 | `keyguard.link.N` = `keyguard://cipher/<id>` | `features.keyguardCompat.links` (and `features.links`) | Keyguard's "Linked items". Read as `dev.pschmitt.rbw.link.N`, but only when the item has none of those. rbw writes them next to its own links, so Keyguard shows the items as linked, and "Referenced by" on the other one. |
+| `Tag` (text, one per tag) | `features.keyguardCompat.tags` | Tags, read as `dev.pschmitt.rbw.tag`. |
+| `Custom Icon Name` (text) | `features.keyguardCompat.icon` | The icon, read as `dev.pschmitt.rbw.icon`. Keyguard renames a field of yours with that name to `Custom Icon Name #1`, ... |
+| `keyguard.ssh.certificate` (text) | `features.keyguardCompat.sshCertificate` | On an SSH key: its certificate, read as `dev.pschmitt.rbw.ssh.certificate`. |
+| any text field with an `ssh://` value, named by its label | `features.keyguardCompat.sshBookmarks` | On an SSH key: a bookmark, read as `dev.pschmitt.rbw.ssh.bookmark.<label>`. |
+| `keyguard.passkeys` (hidden) | `features.keyguardCompat.passkeyPrf` | On a login: the PRF secrets, read as `dev.pschmitt.rbw.passkey.prf`. |
+| `keyguard.gpg.private_key.armored` (hidden), `keyguard.gpg.public_key.armored` (text), `keyguard.gpg.fingerprint` (text) | `features.keyguardCompat.gpgKey` | On a secure note: a GPG key, read as `dev.pschmitt.rbw.gpg.*`. Keyguard then shows the note as a GPG key. |
+| `keyguard.environment` (hidden, always split) | `features.keyguardCompat.environment` | On a secure note: an environment, read as `dev.pschmitt.rbw.environment`. Keyguard then shows the note as an environment. |
 
-Keyguard has more such fields. rbw does not honour them yet and shows them
-as ordinary custom fields, so they stay as they are:
-
-| Field | On | Keyguard keeps there |
-| --- | --- | --- |
-| `keyguard.passkeys` | login | The PRF secrets of the item's passkeys (hidden, JSON) |
-| `keyguard.ssh.certificate` | SSH key | The key's SSH certificate |
-| `keyguard.gpg.private_key.armored`, `keyguard.gpg.public_key.armored`, `keyguard.gpg.fingerprint` | secure note | A GPG key |
-| `keyguard.environment.v1.part.N`, `keyguard.environment.v1.sha256` | secure note | An environment (variables) |
-| `Custom Icon Name` | any item | The item's icon |
-| any text field with an `ssh://` value | SSH key | An SSH bookmark |
-
-Keyguard splits a value over about 3,500 bytes into `<name>.v1.part.N` fields
-plus a `<name>.v1.sha256` checksum.
+Every Keyguard switch also needs rbw's switch of the same kind in
+`features`. When an item has both names, rbw's wins, and the UIs show
+neither set of fields. When rbw writes a kind, it writes its own field, and
+Keyguard's too if the item already has Keyguard's, so Keyguard keeps
+seeing the change.
 
 ## Setting a field
 
@@ -100,6 +154,10 @@ plus a `<name>.v1.sha256` checksum.
   ```
 
   `rbw show` lists an item's settings in a section of their own.
+
+  Item data has flags of its own on `rbw edit` (`--tag`, `--icon`,
+  `--ssh-certificate`, `--ssh-bookmark`, `--gpg-*`, `--env*`), see
+  [Usage](usage.md#tags-certificates-gpg-keys-and-environments).
 
 - **Bitwarden's web vault or another client:** add a custom field with that
   name (a boolean field for a setting, a text field for a relation).

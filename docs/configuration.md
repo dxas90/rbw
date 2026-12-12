@@ -138,9 +138,23 @@ features:
   sshAgentPresentField: true
   follows: true
   links: true
+  tags: true
+  icon: true
+  sshCertificate: true
+  sshBookmarks: true
+  passkeyPrf: true
+  gpgKey: true
+  environment: true
   keyguardCompat:
     enabled: true
     links: true
+    tags: true
+    icon: true
+    sshCertificate: true
+    sshBookmarks: true
+    passkeyPrf: true
+    gpgKey: true
+    environment: true
 ```
 
 | Key | Default | Off means |
@@ -149,8 +163,22 @@ features:
 | `sshAgentPresentField` | `true` | `dev.pschmitt.rbw.sshAgent.present` on SSH keys is ignored: the `sshAgent` config alone decides which keys the agent offers. |
 | `follows` | `true` | `dev.pschmitt.rbw.follows` (and the old `rbw.follows`) is ignored: no password is copied to followers, `rbw follows` lists none, `rbw follows set` refuses. |
 | `links` | `true` | Item links are ignored and not written: rbw's `dev.pschmitt.rbw.link.N`, and Keyguard's `keyguard.link.N` too. |
+| `tags` | `true` | Tags (`dev.pschmitt.rbw.tag`) are ignored: they are listed as custom fields. Keyguard's field of the same kind too. |
+| `icon` | `true` | The icon field (`dev.pschmitt.rbw.icon`) is ignored. Keyguard's field of the same kind too. |
+| `sshCertificate` | `true` | An SSH key's certificate (`dev.pschmitt.rbw.ssh.certificate`) is ignored. Keyguard's field of the same kind too. |
+| `sshBookmarks` | `true` | An SSH key's bookmarks (`dev.pschmitt.rbw.ssh.bookmark.<label>`) are ignored. Keyguard's field of the same kind too. |
+| `passkeyPrf` | `true` | The PRF secrets of passkeys (`dev.pschmitt.rbw.passkey.prf`) are ignored. Keyguard's field of the same kind too. |
+| `gpgKey` | `true` | A GPG key in a secure note (`dev.pschmitt.rbw.gpg.*`) is ignored. Keyguard's field of the same kind too. |
+| `environment` | `true` | An environment in a secure note (`dev.pschmitt.rbw.environment`) is ignored. Keyguard's field of the same kind too. |
 | `keyguardCompat.enabled` | `true` | None of Keyguard's fields is honoured or written, whatever the other `keyguardCompat` keys say. |
 | `keyguardCompat.links` | `true` | Keyguard's item links, `keyguard.link.N`, are ignored and not written; rbw's own links still work. |
+| `keyguardCompat.tags` | `true` | Keyguard's `Tag` is ignored and not written; rbw's own field still works. |
+| `keyguardCompat.icon` | `true` | Keyguard's `Custom Icon Name` is ignored and not written; rbw's own field still works. |
+| `keyguardCompat.sshCertificate` | `true` | Keyguard's `keyguard.ssh.certificate` is ignored and not written; rbw's own field still works. |
+| `keyguardCompat.sshBookmarks` | `true` | Keyguard's SSH bookmarks (text fields with an `ssh://` value) is ignored and not written; rbw's own field still works. |
+| `keyguardCompat.passkeyPrf` | `true` | Keyguard's `keyguard.passkeys` is ignored and not written; rbw's own field still works. |
+| `keyguardCompat.gpgKey` | `true` | Keyguard's `keyguard.gpg.*` is ignored and not written; rbw's own field still works. |
+| `keyguardCompat.environment` | `true` | Keyguard's `keyguard.environment` is ignored and not written; rbw's own field still works. |
 
 A field that is switched off is an ordinary custom field: rbw shows it in the
 list of custom fields and leaves it as it is. Each field rbw honours in the

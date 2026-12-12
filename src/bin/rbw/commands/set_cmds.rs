@@ -34,6 +34,7 @@ pub(super) fn edit_structured(
     force_exact: bool,
     reprompt: Option<bool>,
     settings: &[(&str, Option<bool>)],
+    item_data: &crate::item_settings::ItemDataArgs,
 ) -> anyhow::Result<()> {
     unlock(None, None)?;
     crate::actions::sync()?;
@@ -67,7 +68,8 @@ pub(super) fn edit_structured(
 
     let editable = decrypted_to_editable(&decrypted);
     // `--setting` changes the item without an editor, like a patch.
-    let json = json || patch || !settings.is_empty();
+    let quick = !settings.is_empty() || !item_data.is_empty();
+    let json = json || patch || quick;
 
     let serialized = if json {
         serde_json::to_string_pretty(&editable)?
@@ -102,10 +104,10 @@ pub(super) fn edit_structured(
         serialized.clone()
     };
 
-    let interactive =
-        !patch && settings.is_empty() && std::io::stdin().is_terminal();
-    let contents = if !settings.is_empty() {
+    let interactive = !patch && !quick && std::io::stdin().is_terminal();
+    let contents = if quick {
         with_settings(&mut editable, settings);
+        item_data.apply(&mut editable)?;
         serde_json::to_string_pretty(&editable)?
     } else if patch {
         let patch = std::io::read_to_string(std::io::stdin())

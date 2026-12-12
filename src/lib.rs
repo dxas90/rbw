@@ -10,6 +10,7 @@ pub mod dirs;
 pub mod edit;
 pub mod error;
 pub mod identity;
+pub mod item_fields;
 pub mod json;
 pub mod locked;
 pub mod lockout;

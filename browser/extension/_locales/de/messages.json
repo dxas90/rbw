@@ -3480,5 +3480,54 @@
   },
   "yourBlocklistAndTheItems": {
     "message": "Deine Sperrliste und die vom Ausfüllen ausgenommenen Einträge werden bei Mozilla oder Google gespeichert. Es werden keine Tresorinhalte oder Geheimnisse synchronisiert."
+  },
+  "tags": {
+    "message": "Tags"
+  },
+  "icon": {
+    "message": "Symbol"
+  },
+  "passkeyPrf": {
+    "message": "Passkey-PRF"
+  },
+  "passkeyPrfSecrets": {
+    "message": "Geheimnisse für $P1$ Passkey(s)",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "sshCertificate": {
+    "message": "Zertifikat"
+  },
+  "gpgKey": {
+    "message": "GPG-Schlüssel"
+  },
+  "publicKey": {
+    "message": "Öffentlicher Schlüssel"
+  },
+  "privateKey": {
+    "message": "Privater Schlüssel"
+  },
+  "environment": {
+    "message": "Umgebung"
+  },
+  "environmentReference": {
+    "message": "Aus einem anderen Eintrag: $P1$",
+    "placeholders": {
+      "p1": {
+        "content": "$1"
+      }
+    }
+  },
+  "environmentUnset": {
+    "message": "Nicht gesetzt"
+  },
+  "environmentUnsupported": {
+    "message": "Von rbw nicht unterstützt"
+  },
+  "itemDataKept": {
+    "message": "Tags, Zertifikate, Schlüssel oder Umgebung dieses Eintrags bleiben unverändert. Ändern lassen sie sich mit rbw edit."
   }
 }

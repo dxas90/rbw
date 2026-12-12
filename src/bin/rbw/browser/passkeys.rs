@@ -274,14 +274,70 @@ pub fn authenticate(
         exact: false,
         fzf: false,
     };
-    passkey::browser_assert(
+    let mut result = passkey::browser_assert(
         &args,
         Some(&rp),
         origin,
         options["challenge"].as_str().context("missing challenge")?,
         &allow,
         verified,
-    )
+    )?;
+    if let Some(extension) = options["extensions"].get("prf") {
+        let credential = result["id"].as_str().unwrap_or_default().to_owned();
+        if let Some(results) = prf_for(item, &credential, extension)? {
+            result["clientExtensionResults"] =
+                json!({"prf": {"results": results}});
+        }
+    }
+    Ok(result)
+}
+
+/// The PRF results of the passkey `credential` (base64url) of `item` for
+/// the page's `extensions.prf`, from the secret its item data holds
+/// (`dev.pschmitt.rbw.passkey.prf`, or Keyguard's `keyguard.passkeys`).
+/// `None` when the passkey has no secret or nothing is asked: the site then
+/// sees no PRF support, as with an authenticator without it.
+fn prf_for(
+    item: &str,
+    credential: &str,
+    extension: &Value,
+) -> anyhow::Result<Option<Value>> {
+    let db = commands::load_db()?;
+    let Some(entry) = db.entries.iter().find(|entry| entry.id == item) else {
+        return Ok(None);
+    };
+    let cipher = commands::decrypt_cipher(entry)?;
+    let commands::DecryptedData::Login {
+        fido2_credentials, ..
+    } = &cipher.data
+    else {
+        return Ok(None);
+    };
+    let Some(stored) = fido2_credentials
+        .iter()
+        .filter_map(|c| c.credential_id.as_deref())
+        .find(|id| {
+            rbw::passkey::credential_id_bytes(id)
+                .is_ok_and(|bytes| B64.encode(bytes) == credential)
+        })
+    else {
+        return Ok(None);
+    };
+    let data = crate::item_settings::item_data(
+        &cipher.fields,
+        &cipher.data,
+        &crate::item_settings::features(),
+    );
+    let Some(secret) = data
+        .passkey_prf
+        .iter()
+        .find(|secrets| secrets.credential_id == stored)
+        .and_then(|secrets| secrets.prf_secret.as_deref())
+    else {
+        return Ok(None);
+    };
+    let secret = zeroize::Zeroizing::new(rbw::passkey::decode(secret)?);
+    rbw::passkey::prf_results(&secret, extension, credential)
 }
 
 pub fn confirm_counter(
@@ -652,6 +708,45 @@ fn register_with(
                 .to_string(),
         ),
     });
+    // PRF (`hmac-secret`): a secret of its own for the new passkey, in the
+    // item's data like Keyguard keeps it, so a later sign-in can evaluate it.
+    let prf = match options["extensions"].get("prf") {
+        Some(extension) if extension.is_object() => {
+            let secret = prf_secret();
+            let mut edit = crate::item_settings::DataEdit::new(&mut editable);
+            let mut secrets = edit.current().passkey_prf;
+            secrets.retain(|s| {
+                s.credential_id != id.to_string()
+                    && replace_credential.is_none_or(|replaced| {
+                        id_bytes(&s.credential_id).map_or(true, |bytes| {
+                            B64.encode(bytes) != replaced
+                        })
+                    })
+            });
+            secrets.push(rbw::item_fields::PrfSecrets {
+                credential_id: id.to_string(),
+                prf_secret: Some(B64.encode(*secret)),
+                prf_secret_without_uv: None,
+            });
+            // Off in `features`: the site is told there is no PRF.
+            match edit.write(rbw::item_fields::Value::PasskeyPrf(&secrets)) {
+                Ok(()) => {
+                    edit.finish();
+                    let results = rbw::passkey::prf_results(
+                        &secret[..],
+                        extension,
+                        &B64.encode(id.as_bytes()),
+                    )?;
+                    Some(results.map_or_else(
+                        || json!({"enabled": true}),
+                        |results| json!({"enabled": true, "results": results}),
+                    ))
+                }
+                Err(_) => Some(json!({"enabled": false})),
+            }
+        }
+        _ => None,
+    };
     // Persist and synchronize before returning a successful registration.
     vault.save(item, &editable)?;
     ensure!(
@@ -661,9 +756,21 @@ fn register_with(
     let client = serde_json::to_vec(
         &json!({"type": "webauthn.create", "challenge": B64.encode(decode(options["challenge"].as_str().context("missing challenge")?)?), "origin": url::Url::parse(origin)?.origin().ascii_serialization(), "crossOrigin": false}),
     )?;
+    let mut extensions = json!({"credProps": {"rk": true}});
+    if let Some(prf) = prf {
+        extensions["prf"] = prf;
+    }
     Ok(
-        json!({"id": B64.encode(id.as_bytes()), "rawId": B64.encode(id.as_bytes()), "type": "public-key", "authenticatorAttachment": "platform", "clientExtensionResults": {"credProps": {"rk": true}}, "response": {"clientDataJSON": B64.encode(client), "attestationObject": B64.encode(serde_cbor::to_vec(&attestation)?), "authenticatorData": B64.encode(auth), "publicKey": B64.encode(key.verifying_key().to_public_key_der()?.as_bytes()), "publicKeyAlgorithm": -7, "transports": ["internal"]}}),
+        json!({"id": B64.encode(id.as_bytes()), "rawId": B64.encode(id.as_bytes()), "type": "public-key", "authenticatorAttachment": "platform", "clientExtensionResults": extensions, "response": {"clientDataJSON": B64.encode(client), "attestationObject": B64.encode(serde_cbor::to_vec(&attestation)?), "authenticatorData": B64.encode(auth), "publicKey": B64.encode(key.verifying_key().to_public_key_der()?.as_bytes()), "publicKeyAlgorithm": -7, "transports": ["internal"]}}),
     )
+}
+
+/// 32 random bytes, the size Keyguard uses for a PRF secret.
+fn prf_secret() -> zeroize::Zeroizing<[u8; 32]> {
+    use rand::Rng as _;
+    let mut secret = zeroize::Zeroizing::new([0_u8; 32]);
+    rand::rng().fill_bytes(&mut secret[..]);
+    secret
 }
 
 /// `item`: the item whose passkey is used, or which the new one goes into.

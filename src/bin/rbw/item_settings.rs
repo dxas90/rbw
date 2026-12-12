@@ -129,6 +129,58 @@ pub fn features() -> rbw::config::FeaturesConfig {
     features
 }
 
+/// What the item's custom fields carry for rbw (tags, an icon, an SSH
+/// key's certificate and bookmarks, PRF secrets, a GPG key, an
+/// environment; see `rbw::item_fields`), read with the switches of
+/// `features`.
+pub fn item_data(
+    fields: &[crate::commands::DecryptedField],
+    data: &crate::commands::DecryptedData,
+    features: &rbw::config::FeaturesConfig,
+) -> rbw::item_fields::ItemData {
+    rbw::item_fields::decode(
+        &plain_fields(fields),
+        item_type(data),
+        rbw::item_fields::Switches::from_features(features),
+    )
+}
+
+/// The item type `rbw::item_fields` reads fields for.
+pub const fn item_type(
+    data: &crate::commands::DecryptedData,
+) -> rbw::item_fields::ItemType {
+    use crate::commands::DecryptedData;
+    use rbw::item_fields::ItemType;
+    match data {
+        DecryptedData::Login { .. } => ItemType::Login,
+        DecryptedData::Card { .. } => ItemType::Card,
+        DecryptedData::Identity { .. } => ItemType::Identity,
+        DecryptedData::SecureNote => ItemType::SecureNote,
+        DecryptedData::SshKey { .. } => ItemType::SshKey,
+        DecryptedData::Unknown { .. } => ItemType::Other,
+    }
+}
+
+/// The fields as `rbw::item_fields` reads them, at the same indexes. A
+/// linked field (or one without a type) never carries data, so it is
+/// given a type no decoder reads.
+pub fn plain_fields(
+    fields: &[crate::commands::DecryptedField],
+) -> Vec<rbw::item_fields::Field> {
+    fields
+        .iter()
+        .map(|field| rbw::item_fields::Field {
+            name: field.name.clone().unwrap_or_default(),
+            value: field.value.clone().unwrap_or_default(),
+            ty: if field.linked_id.is_some() {
+                rbw::api::FieldType::Linked
+            } else {
+                field.ty.unwrap_or(rbw::api::FieldType::Linked)
+            },
+        })
+        .collect()
+}
+
 /// Whether rbw honours the item setting `name` at all.
 pub fn honoured(features: &rbw::config::FeaturesConfig, name: &str) -> bool {
     match name {
@@ -254,5 +306,418 @@ mod tests {
         assert!(honoured(&features, PASSKEY_SKIP_PASSWORD));
         features.passkey_skip_password_field = false;
         assert!(!honoured(&features, PASSKEY_SKIP_PASSWORD));
+    }
+}
+
+/// `rbw edit`'s flags that write item data (`rbw::item_fields`) without
+/// an editor.
+#[derive(clap::Args, Debug, Default, Clone)]
+pub struct ItemDataArgs {
+    #[arg(
+        long = "tag",
+        value_name = "TAG",
+        help = "Set the entry's tags (repeatable; replaces its tags), kept \
+            as dev.pschmitt.rbw.tag fields"
+    )]
+    pub tags: Vec<String>,
+    #[arg(long, conflicts_with = "tags", help = "Remove the entry's tags")]
+    pub no_tags: bool,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Set the entry's icon (a KeePass icon name such as World; \
+            empty removes it)"
+    )]
+    pub icon: Option<String>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Set an SSH key's OpenSSH certificate from FILE (- reads \
+            stdin)"
+    )]
+    pub ssh_certificate: Option<std::path::PathBuf>,
+    #[arg(
+        long,
+        conflicts_with = "ssh_certificate",
+        help = "Remove an SSH key's certificate"
+    )]
+    pub no_ssh_certificate: bool,
+    #[arg(
+        long = "ssh-bookmark",
+        value_name = "LABEL=ssh://…",
+        help = "Set an SSH key's bookmarks (repeatable; replaces them)"
+    )]
+    pub ssh_bookmarks: Vec<String>,
+    #[arg(
+        long,
+        conflicts_with = "ssh_bookmarks",
+        help = "Remove an SSH key's bookmarks"
+    )]
+    pub no_ssh_bookmarks: bool,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Set the ASCII-armored GPG private key of a secure note from \
+            FILE (- reads stdin)"
+    )]
+    pub gpg_private_key: Option<std::path::PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Set the ASCII-armored GPG public key of a secure note from \
+            FILE (- reads stdin)"
+    )]
+    pub gpg_public_key: Option<std::path::PathBuf>,
+    #[arg(
+        long,
+        value_name = "FINGERPRINT",
+        help = "Set the GPG key fingerprint of a secure note"
+    )]
+    pub gpg_fingerprint: Option<String>,
+    #[arg(
+        long,
+        conflicts_with_all = ["gpg_private_key", "gpg_public_key", "gpg_fingerprint"],
+        help = "Remove the GPG key of a secure note"
+    )]
+    pub no_gpg_key: bool,
+    #[arg(
+        long = "env",
+        value_name = "NAME=VALUE",
+        help = "Set a variable of a secure note's environment (repeatable); \
+            NAME=- reads the value from stdin"
+    )]
+    pub env_set: Vec<String>,
+    #[arg(
+        long = "env-ref",
+        value_name = "NAME=ITEM_ID[#FIELD]",
+        help = "Set a variable to another item's password, or to its custom \
+            field FIELD, read whenever the environment is used (repeatable)"
+    )]
+    pub env_ref: Vec<String>,
+    #[arg(
+        long = "env-unset",
+        value_name = "NAME",
+        help = "Declare a variable without a value (repeatable)"
+    )]
+    pub env_unset: Vec<String>,
+    #[arg(
+        long = "env-remove",
+        value_name = "NAME",
+        help = "Remove a variable from the environment (repeatable)"
+    )]
+    pub env_remove: Vec<String>,
+    #[arg(
+        long,
+        conflicts_with_all = ["env_set", "env_ref", "env_unset", "env_remove"],
+        help = "Remove a secure note's environment"
+    )]
+    pub no_env: bool,
+}
+
+impl ItemDataArgs {
+    pub fn is_empty(&self) -> bool {
+        self.tags.is_empty()
+            && !self.no_tags
+            && self.icon.is_none()
+            && self.ssh_certificate.is_none()
+            && !self.no_ssh_certificate
+            && self.ssh_bookmarks.is_empty()
+            && !self.no_ssh_bookmarks
+            && self.gpg_private_key.is_none()
+            && self.gpg_public_key.is_none()
+            && self.gpg_fingerprint.is_none()
+            && !self.no_gpg_key
+            && self.env_set.is_empty()
+            && self.env_ref.is_empty()
+            && self.env_unset.is_empty()
+            && self.env_remove.is_empty()
+            && !self.no_env
+    }
+
+    /// Writes the requested data into `editable`'s custom fields.
+    pub fn apply(
+        &self,
+        editable: &mut crate::commands::EditableCipher,
+    ) -> anyhow::Result<()> {
+        use rbw::item_fields::{Bookmark, GpgKey, Value};
+        let read = |path: &std::path::Path| -> anyhow::Result<String> {
+            let text = if path.as_os_str() == "-" {
+                std::io::read_to_string(std::io::stdin())?
+            } else {
+                std::fs::read_to_string(path).map_err(|e| {
+                    anyhow::anyhow!("couldn't read {}: {e}", path.display())
+                })?
+            };
+            Ok(text.trim().to_string())
+        };
+        let mut edit = DataEdit::new(editable);
+        if !self.tags.is_empty() || self.no_tags {
+            edit.write(Value::Tags(&self.tags))?;
+        }
+        if let Some(icon) = &self.icon {
+            edit.write(Value::Icon(Some(icon)))?;
+        }
+        if let Some(path) = &self.ssh_certificate {
+            let certificate = read(path)?;
+            edit.write(Value::SshCertificate(Some(&certificate)))?;
+        } else if self.no_ssh_certificate {
+            edit.write(Value::SshCertificate(None))?;
+        }
+        if !self.ssh_bookmarks.is_empty() || self.no_ssh_bookmarks {
+            let bookmarks = self
+                .ssh_bookmarks
+                .iter()
+                .map(|arg| {
+                    let (name, url) = arg
+                        .split_once('=')
+                        .filter(|(name, url)| {
+                            !name.trim().is_empty()
+                                && url.trim().get(..6).is_some_and(|s| {
+                                    s.eq_ignore_ascii_case("ssh://")
+                                })
+                        })
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "--ssh-bookmark takes LABEL=ssh://…, not {arg}"
+                            )
+                        })?;
+                    Ok(Bookmark {
+                        name: name.trim().to_string(),
+                        url: url.trim().to_string(),
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            edit.write(Value::SshBookmarks(&bookmarks))?;
+        }
+        if self.no_gpg_key {
+            edit.write(Value::GpgKey(None))?;
+        } else if self.gpg_private_key.is_some()
+            || self.gpg_public_key.is_some()
+            || self.gpg_fingerprint.is_some()
+        {
+            // Only the parts given change; the others stay.
+            let current = edit.current().gpg_key.unwrap_or(GpgKey {
+                private_key: None,
+                public_key: None,
+                fingerprint: None,
+            });
+            let key = GpgKey {
+                private_key: match &self.gpg_private_key {
+                    Some(path) => Some(read(path)?),
+                    None => current.private_key,
+                },
+                public_key: match &self.gpg_public_key {
+                    Some(path) => Some(read(path)?),
+                    None => current.public_key,
+                },
+                fingerprint: self
+                    .gpg_fingerprint
+                    .clone()
+                    .or(current.fingerprint),
+            };
+            edit.write(Value::GpgKey(Some(&key)))?;
+        }
+        self.apply_environment(&mut edit)?;
+        edit.finish();
+        Ok(())
+    }
+
+    fn apply_environment(
+        &self,
+        edit: &mut DataEdit<'_>,
+    ) -> anyhow::Result<()> {
+        use rbw::item_fields::{Value, Variable, VariableSource};
+        if self.no_env {
+            return edit.write(Value::Environment(None));
+        }
+        if self.env_set.is_empty()
+            && self.env_ref.is_empty()
+            && self.env_unset.is_empty()
+            && self.env_remove.is_empty()
+        {
+            return Ok(());
+        }
+        let current = edit.current().environment;
+        anyhow::ensure!(
+            !current.as_ref().is_some_and(|env| env
+                .variables
+                .iter()
+                .any(|v| v.source == VariableSource::Unsupported)),
+            "the environment has variables of a kind this rbw does not \
+             support; edit it in Keyguard"
+        );
+        let mut variables: Vec<Variable> =
+            current.map(|env| env.variables).unwrap_or_default();
+        let mut put =
+            |name: &str, source: VariableSource| -> anyhow::Result<()> {
+                anyhow::ensure!(
+                    valid_variable_name(name),
+                    "'{name}' is not a valid variable name"
+                );
+                match variables.iter_mut().find(|v| v.name == name) {
+                    Some(variable) => variable.source = source,
+                    None => variables.push(Variable {
+                        name: name.to_string(),
+                        source,
+                    }),
+                }
+                Ok(())
+            };
+        let pair =
+            |arg: &str, flag: &str| -> anyhow::Result<(String, String)> {
+                arg.split_once('=')
+                    .map(|(n, v)| (n.trim().to_string(), v.to_string()))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("{flag} takes NAME=..., not {arg}")
+                    })
+            };
+        for arg in &self.env_set {
+            let (name, value) = pair(arg, "--env")?;
+            let value = if value == "-" {
+                let value = std::io::read_to_string(std::io::stdin())?;
+                value.strip_suffix('\n').unwrap_or(&value).to_string()
+            } else {
+                value
+            };
+            put(&name, VariableSource::Literal { value })?;
+        }
+        for arg in &self.env_ref {
+            let (name, target) = pair(arg, "--env-ref")?;
+            let (item, field) = target
+                .split_once('#')
+                .map_or((target.as_str(), None), |(item, field)| {
+                    (item, Some(field.to_string()))
+                });
+            let item = item.trim().to_ascii_lowercase();
+            anyhow::ensure!(
+                uuid::Uuid::parse_str(&item)
+                    .is_ok_and(|id| id.hyphenated().to_string() == item),
+                "--env-ref takes the item's id (rbw get --field id), not {item}"
+            );
+            put(
+                &name,
+                VariableSource::Reference {
+                    item,
+                    field: field.filter(|f| !f.trim().is_empty()),
+                },
+            )?;
+        }
+        for name in &self.env_unset {
+            put(name.trim(), VariableSource::Unset)?;
+        }
+        variables
+            .retain(|v| !self.env_remove.iter().any(|n| n.trim() == v.name));
+        let document = rbw::item_fields::Environment::document_of(&variables)
+            .ok_or_else(|| {
+                anyhow::anyhow!("the environment cannot be written")
+            })?;
+        edit.write(Value::Environment(Some(&document)))
+    }
+}
+
+/// A shell variable name: letters, digits and `_`, not starting with a
+/// digit.
+pub fn valid_variable_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// An item's custom fields, being rewritten with `rbw::item_fields`.
+pub struct DataEdit<'a> {
+    editable: &'a mut crate::commands::EditableCipher,
+    item: rbw::item_fields::ItemType,
+    switches: rbw::item_fields::Switches,
+    fields: Vec<rbw::item_fields::Field>,
+}
+
+impl<'a> DataEdit<'a> {
+    pub fn new(editable: &'a mut crate::commands::EditableCipher) -> Self {
+        use crate::commands::EditableData;
+        use rbw::item_fields::ItemType;
+        let item = match &editable.data {
+            EditableData::Login { .. } => ItemType::Login,
+            EditableData::Card { .. } => ItemType::Card,
+            EditableData::Identity { .. } => ItemType::Identity,
+            EditableData::SecureNote => ItemType::SecureNote,
+            EditableData::SshKey { .. } => ItemType::SshKey,
+            EditableData::Unknown { .. } => ItemType::Other,
+        };
+        let fields = editable
+            .fields
+            .iter()
+            .map(|field| rbw::item_fields::Field {
+                name: field.name.clone().unwrap_or_default(),
+                value: field.value.clone().unwrap_or_default(),
+                ty: match field.ty.as_deref() {
+                    _ if field.linked.is_some() => {
+                        rbw::api::FieldType::Linked
+                    }
+                    Some("hidden") => rbw::api::FieldType::Hidden,
+                    Some("boolean") => rbw::api::FieldType::Boolean,
+                    Some("linked") => rbw::api::FieldType::Linked,
+                    _ => rbw::api::FieldType::Text,
+                },
+            })
+            .collect();
+        Self {
+            editable,
+            item,
+            switches: rbw::item_fields::Switches::from_features(&features()),
+            fields,
+        }
+    }
+
+    pub fn current(&self) -> rbw::item_fields::ItemData {
+        rbw::item_fields::decode(&self.fields, self.item, self.switches)
+    }
+
+    pub fn write(
+        &mut self,
+        value: rbw::item_fields::Value<'_>,
+    ) -> anyhow::Result<()> {
+        self.fields = rbw::item_fields::write(
+            &self.fields,
+            self.item,
+            self.switches,
+            value,
+        )?;
+        Ok(())
+    }
+
+    /// Puts the fields back; linked fields keep what they stand for.
+    pub fn finish(self) {
+        let mut linked = self
+            .editable
+            .fields
+            .iter()
+            .filter(|field| {
+                field.linked.is_some()
+                    || field.ty.as_deref() == Some("linked")
+            })
+            .cloned()
+            .collect::<std::collections::VecDeque<_>>();
+        self.editable.fields = self
+            .fields
+            .into_iter()
+            .filter_map(|field| {
+                if field.ty == rbw::api::FieldType::Linked {
+                    return linked.pop_front();
+                }
+                Some(crate::commands::EditableCustomField {
+                    name: Some(field.name),
+                    value: Some(field.value),
+                    ty: Some(
+                        match field.ty {
+                            rbw::api::FieldType::Hidden => "hidden",
+                            rbw::api::FieldType::Boolean => "boolean",
+                            _ => "text",
+                        }
+                        .to_string(),
+                    ),
+                    linked: None,
+                })
+            })
+            .collect();
     }
 }

@@ -410,9 +410,23 @@
                 sshAgentPresentField = true;
                 follows = true;
                 links = true;
+                tags = true;
+                icon = true;
+                sshCertificate = true;
+                sshBookmarks = true;
+                passkeyPrf = true;
+                gpgKey = true;
+                environment = true;
                 keyguardCompat = {
                   enabled = true;
                   links = true;
+                  tags = true;
+                  icon = true;
+                  sshCertificate = true;
+                  sshBookmarks = true;
+                  passkeyPrf = true;
+                  gpgKey = true;
+                  environment = true;
                 };
               };
               passkeyCounter = false;

@@ -77,6 +77,18 @@ pub fn config_get(key: &str) -> anyhow::Result<()> {
         "features.keyguardCompat.links" => {
             Some(config.features.keyguard_compat.links.to_string())
         }
+        key if item_field_switch(key).is_some() => {
+            let (keyguard, kind) =
+                item_field_switch(key).context("unknown key")?;
+            Some(
+                if keyguard {
+                    config.features.keyguard_compat.item_field(kind)
+                } else {
+                    config.features.item_field(kind)
+                }
+                .to_string(),
+            )
+        }
         "hide.trashed" => Some(config.hide.trashed.to_string()),
         "fzf.enabled" => Some(config.fzf.enabled.to_string()),
         "fzf.options" => config.fzf.options,
@@ -339,6 +351,13 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                 _ => &mut features.keyguard_compat.links,
             } = on;
         }
+        key if item_field_switch(key).is_some() => {
+            let on: bool = value
+                .parse()
+                .with_context(|| format!("{key} must be true or false"))?;
+            *item_field_switch_mut(&mut config.features, key)
+                .context("unknown key")? = on;
+        }
         "hide.archived" => {
             config.hide.archived = value
                 .parse()
@@ -567,6 +586,10 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         "features.keyguardCompat.links" => {
             config.features.keyguard_compat.links = true;
         }
+        key if item_field_switch(key).is_some() => {
+            *item_field_switch_mut(&mut config.features, key)
+                .context("unknown key")? = true;
+        }
         "hide.archived" => {
             config.hide.archived = rbw::config::default_hide_archived();
         }
@@ -656,4 +679,29 @@ fn pattern_list(value: &str) -> anyhow::Result<Vec<String>> {
     } else {
         Ok(vec![value.to_string()])
     }
+}
+
+/// `features.<kind>` or `features.keyguardCompat.<kind>` of the item data
+/// (`rbw::item_fields`): whether it is Keyguard's switch, and the kind.
+fn item_field_switch(key: &str) -> Option<(bool, rbw::item_fields::Kind)> {
+    let rest = key.strip_prefix("features.")?;
+    let (keyguard, name) = rest
+        .strip_prefix("keyguardCompat.")
+        .map_or((false, rest), |name| (true, name));
+    rbw::item_fields::Kind::ALL
+        .into_iter()
+        .find(|kind| kind.key() == name)
+        .map(|kind| (keyguard, kind))
+}
+
+fn item_field_switch_mut<'a>(
+    features: &'a mut rbw::config::FeaturesConfig,
+    key: &str,
+) -> Option<&'a mut bool> {
+    let (keyguard, kind) = item_field_switch(key)?;
+    Some(if keyguard {
+        features.keyguard_compat.item_field_mut(kind)
+    } else {
+        features.item_field_mut(kind)
+    })
 }

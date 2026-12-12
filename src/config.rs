@@ -1343,6 +1343,33 @@ pub struct FeaturesConfig {
     /// with `keyguard_compat` Keyguard's `keyguard.link.N`.
     #[serde(default = "default_feature")]
     pub links: bool,
+    /// Tags (`dev.pschmitt.rbw.tag`; Keyguard's `Tag`).
+    #[serde(default = "default_feature")]
+    pub tags: bool,
+    /// An item's icon (`dev.pschmitt.rbw.icon`; Keyguard's
+    /// `Custom Icon Name`).
+    #[serde(default = "default_feature")]
+    pub icon: bool,
+    /// An SSH key's certificate (`dev.pschmitt.rbw.ssh.certificate`;
+    /// Keyguard's `keyguard.ssh.certificate`).
+    #[serde(default = "default_feature")]
+    pub ssh_certificate: bool,
+    /// An SSH key's bookmarks (`dev.pschmitt.rbw.ssh.bookmark.<label>`;
+    /// Keyguard's text fields with an `ssh://` value).
+    #[serde(default = "default_feature")]
+    pub ssh_bookmarks: bool,
+    /// The PRF secrets of passkeys (`dev.pschmitt.rbw.passkey.prf`;
+    /// Keyguard's `keyguard.passkeys`).
+    #[serde(default = "default_feature")]
+    pub passkey_prf: bool,
+    /// A GPG key in a secure note (`dev.pschmitt.rbw.gpg.*`; Keyguard's
+    /// `keyguard.gpg.*`).
+    #[serde(default = "default_feature")]
+    pub gpg_key: bool,
+    /// An environment in a secure note (`dev.pschmitt.rbw.environment`;
+    /// Keyguard's `keyguard.environment`).
+    #[serde(default = "default_feature")]
+    pub environment: bool,
     /// Keyguard's custom fields: all of them, or one by one.
     #[serde(default)]
     pub keyguard_compat: KeyguardCompatConfig,
@@ -1362,6 +1389,54 @@ pub struct KeyguardCompatConfig {
     /// `features.links`).
     #[serde(default = "default_feature")]
     pub links: bool,
+    /// Keyguard's names of the item data under `features` (each also
+    /// needs its switch there).
+    #[serde(default = "default_feature")]
+    pub tags: bool,
+    #[serde(default = "default_feature")]
+    pub icon: bool,
+    #[serde(default = "default_feature")]
+    pub ssh_certificate: bool,
+    #[serde(default = "default_feature")]
+    pub ssh_bookmarks: bool,
+    #[serde(default = "default_feature")]
+    pub passkey_prf: bool,
+    #[serde(default = "default_feature")]
+    pub gpg_key: bool,
+    #[serde(default = "default_feature")]
+    pub environment: bool,
+}
+
+impl KeyguardCompatConfig {
+    /// The switch of one kind of item data.
+    pub fn item_field(&self, kind: crate::item_fields::Kind) -> bool {
+        use crate::item_fields::Kind;
+        match kind {
+            Kind::Tags => self.tags,
+            Kind::Icon => self.icon,
+            Kind::SshCertificate => self.ssh_certificate,
+            Kind::SshBookmarks => self.ssh_bookmarks,
+            Kind::PasskeyPrf => self.passkey_prf,
+            Kind::GpgKey => self.gpg_key,
+            Kind::Environment => self.environment,
+        }
+    }
+
+    pub fn item_field_mut(
+        &mut self,
+        kind: crate::item_fields::Kind,
+    ) -> &mut bool {
+        use crate::item_fields::Kind;
+        match kind {
+            Kind::Tags => &mut self.tags,
+            Kind::Icon => &mut self.icon,
+            Kind::SshCertificate => &mut self.ssh_certificate,
+            Kind::SshBookmarks => &mut self.ssh_bookmarks,
+            Kind::PasskeyPrf => &mut self.passkey_prf,
+            Kind::GpgKey => &mut self.gpg_key,
+            Kind::Environment => &mut self.environment,
+        }
+    }
 }
 
 impl Default for KeyguardCompatConfig {
@@ -1369,6 +1444,13 @@ impl Default for KeyguardCompatConfig {
         Self {
             enabled: true,
             links: true,
+            tags: true,
+            icon: true,
+            ssh_certificate: true,
+            ssh_bookmarks: true,
+            passkey_prf: true,
+            gpg_key: true,
+            environment: true,
         }
     }
 }
@@ -1380,6 +1462,13 @@ impl Default for FeaturesConfig {
             ssh_agent_present_field: true,
             follows: true,
             links: true,
+            tags: true,
+            icon: true,
+            ssh_certificate: true,
+            ssh_bookmarks: true,
+            passkey_prf: true,
+            gpg_key: true,
+            environment: true,
             keyguard_compat: KeyguardCompatConfig::default(),
         }
     }
@@ -1388,6 +1477,36 @@ impl Default for FeaturesConfig {
 impl FeaturesConfig {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The switch of one kind of item data.
+    pub fn item_field(&self, kind: crate::item_fields::Kind) -> bool {
+        use crate::item_fields::Kind;
+        match kind {
+            Kind::Tags => self.tags,
+            Kind::Icon => self.icon,
+            Kind::SshCertificate => self.ssh_certificate,
+            Kind::SshBookmarks => self.ssh_bookmarks,
+            Kind::PasskeyPrf => self.passkey_prf,
+            Kind::GpgKey => self.gpg_key,
+            Kind::Environment => self.environment,
+        }
+    }
+
+    pub fn item_field_mut(
+        &mut self,
+        kind: crate::item_fields::Kind,
+    ) -> &mut bool {
+        use crate::item_fields::Kind;
+        match kind {
+            Kind::Tags => &mut self.tags,
+            Kind::Icon => &mut self.icon,
+            Kind::SshCertificate => &mut self.ssh_certificate,
+            Kind::SshBookmarks => &mut self.ssh_bookmarks,
+            Kind::PasskeyPrf => &mut self.passkey_prf,
+            Kind::GpgKey => &mut self.gpg_key,
+            Kind::Environment => &mut self.environment,
+        }
     }
 
     /// Keyguard's item links: a link and a Keyguard field.

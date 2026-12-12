@@ -440,5 +440,12 @@ mod inject;
 )]
 use inject::*;
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "the command modules share one namespace, as they did in a single file"
+)]
+mod env_cmds;
+pub use env_cmds::*;
+
 #[cfg(test)]
 mod test;
