@@ -10,7 +10,7 @@
   `keyguard.link.N` (its own fields win when both are there), replaces
   `rbw.follows` when it next changes what an item follows, and keeps writing
   Keyguard's link alongside its own so Keyguard shows the items as linked.
-* Updated rustls to 0.23.49.
+* Updated the psl and rustls (0.23.49) Rust crates.
 * `rbw passkey hybrid` is now `rbw passkey remote` and `--qr-image` is
   `--image`; the old names still work. `--camera` and `--image` complete file
   paths in the shell.
