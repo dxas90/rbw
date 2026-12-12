@@ -857,28 +857,35 @@ fn flush_notices() {
 static JUST_UNLOCKED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// `skip`: the item's own setting (`dev.pschmitt.rbw.passkey.skipPassword`)
+/// says not to ask.
 pub fn verify_user(
     rp: &str,
     name: &str,
     user: Option<&str>,
+    skip: bool,
 ) -> anyhow::Result<()> {
     let (rp, name, user) =
         (rp.to_owned(), name.to_owned(), user.map(str::to_owned));
-    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), false))?;
+    on_ui(move || {
+        verify_user_here(&rp, &name, user.as_deref(), false, skip)
+    })?;
     signing("Saving the passkey's signature counter in the vault\u{2026}");
     Ok(())
 }
 
 /// Ask the user to approve making a passkey for `rp` (stored in the entry
 /// `name`, for the account `user`), as `verify_user` does for using one.
+/// `skip`: the existing item the passkey goes into says not to ask.
 pub fn verify_creation(
     rp: &str,
     name: &str,
     user: Option<&str>,
+    skip: bool,
 ) -> anyhow::Result<()> {
     let (rp, name, user) =
         (rp.to_owned(), name.to_owned(), user.map(str::to_owned));
-    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), true))?;
+    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), true, skip))?;
     signing("Storing the new passkey in the vault\u{2026}");
     Ok(())
 }
@@ -888,6 +895,7 @@ fn verify_user_here(
     name: &str,
     user: Option<&str>,
     create: bool,
+    skip: bool,
 ) -> anyhow::Result<()> {
     let config = rbw::config::Config::load()?;
     subject(rp, name, user);
@@ -896,11 +904,15 @@ fn verify_user_here(
         step(Step::Approve, Some("Covered by the unlock you just did"));
         return Ok(());
     }
-    if config.passkey_remote_skip_password {
+    if config.passkey_remote_skip_password || skip {
         eprintln!("{}", approval_title_as(create, rp, name, user));
         step(
             Step::Approve,
-            Some("Not asked: passkeyRemoteSkipPassword is on"),
+            Some(if skip {
+                "Not asked: this entry skips the master password"
+            } else {
+                "Not asked: passkeyRemoteSkipPassword is on"
+            }),
         );
         return Ok(());
     }

@@ -17,6 +17,7 @@ mod hybrid_passkey;
 #[cfg(all(feature = "hybrid-passkey", target_os = "linux"))]
 mod hybrid_qr;
 mod import_bitwarden;
+mod item_settings;
 mod mcp;
 mod osc52;
 mod passkey;

@@ -2237,6 +2237,12 @@
   "passkeySaved": {
     "message": "Passkey saved."
   },
+  "passkeySkipPassword": {
+    "message": "No master password for passkeys"
+  },
+  "passkeySkipPasswordHint": {
+    "message": "Use or create this item's passkeys without the master password, also when a site asks for verification. Kept on the item, so it syncs."
+  },
   "passkeySyncFailed": {
     "message": "The vault could not sync after signing in to $P1$ with a passkey. Sync before using that passkey again.",
     "placeholders": {

@@ -804,17 +804,22 @@ pub fn hybrid_register(
             args.ignorecase,
             args.exact,
         )?;
-        Some((entry.id, decrypted.name))
+        let skip = crate::item_settings::entry_on(
+            &entry,
+            crate::item_settings::PASSKEY_SKIP_PASSWORD,
+        );
+        Some((entry.id, decrypted.name, skip))
     };
     crate::hybrid_passkey::verify_creation(
         &rp,
         entry
             .as_ref()
-            .map_or("a new login", |(_, name)| name.as_str()),
+            .map_or("a new login", |(_, name, _)| name.as_str()),
         user.as_deref(),
+        entry.as_ref().is_some_and(|(_, _, skip)| *skip),
     )?;
     match entry {
-        Some((id, _)) => crate::browser::passkeys::register_for_cli(
+        Some((id, _, _)) => crate::browser::passkeys::register_for_cli(
             &id, None, &origin, &options,
         ),
         None => {
@@ -976,6 +981,10 @@ fn assertion_value(
             rp,
             &selected.name,
             selected.user.as_deref(),
+            crate::item_settings::entry_on(
+                &selected.entry,
+                crate::item_settings::PASSKEY_SKIP_PASSWORD,
+            ),
         )?;
     }
     let key = p256::ecdsa::SigningKey::from_pkcs8_der(&std_b64(

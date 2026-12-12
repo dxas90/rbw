@@ -172,7 +172,11 @@ pub fn candidates(origin: &str, options: &Value) -> anyhow::Result<Value> {
                     .map(|uri| uri.origin().ascii_serialization()),
                 _ => None,
             };
-            found.push(json!({"id": entry.id, "credential_id": id, "name": super::decrypt(entry, &entry.name)?, "username": decrypt(&credential.user_name)?, "iconOrigin": icon_origin}));
+            let skip_password = crate::item_settings::entry_on(
+                entry,
+                crate::item_settings::PASSKEY_SKIP_PASSWORD,
+            );
+            found.push(json!({"id": entry.id, "credential_id": id, "name": super::decrypt(entry, &entry.name)?, "username": decrypt(&credential.user_name)?, "iconOrigin": icon_origin, "skipPassword": skip_password}));
         }
     }
     Ok(json!({"rp": rp, "items": found}))
@@ -236,8 +240,13 @@ pub fn authenticate(
     password: Option<&str>,
 ) -> anyhow::Result<Value> {
     let rp = relying_party(origin, options, false)?;
-    let verified =
-        verification(&mut LiveVault::default(), options, false, password)?;
+    let verified = verification(
+        &mut LiveVault::default(),
+        options,
+        false,
+        password,
+        Some(item),
+    )?;
     let found = candidates(origin, options)?;
     ensure!(
         found["items"]
@@ -322,6 +331,9 @@ pub(super) trait Vault {
     /// Whether an unlocked vault counts as user verification
     /// (`browser.passkeyAssumeVerified`).
     fn assume_verified(&mut self) -> anyhow::Result<bool>;
+    /// Whether the item says the same for its own passkeys
+    /// (`dev.pschmitt.rbw.passkey.skipPassword`).
+    fn item_skips_password(&mut self, item: &str) -> anyhow::Result<bool>;
 }
 
 #[derive(Default)]
@@ -415,6 +427,20 @@ impl Vault for LiveVault {
         Ok(self.verified
             || rbw::config::Config::load()?.browser.passkey_assume_verified)
     }
+
+    fn item_skips_password(&mut self, item: &str) -> anyhow::Result<bool> {
+        let db = commands::load_db()?;
+        Ok(db
+            .entries
+            .iter()
+            .find(|entry| entry.id == item)
+            .is_some_and(|entry| {
+                crate::item_settings::entry_on(
+                    entry,
+                    crate::item_settings::PASSKEY_SKIP_PASSWORD,
+                )
+            }))
+    }
 }
 
 /// `rbw passkey create`: the same registration as the browser extension's,
@@ -488,7 +514,7 @@ fn register_with(
     rbw::audit::note_origin(origin);
     rbw::audit::note_field("passkey");
     let rp = relying_party(origin, options, true)?;
-    let verified = verification(vault, options, true, password)?;
+    let verified = verification(vault, options, true, password, item)?;
     ensure!(
         options["pubKeyCredParams"].as_array().is_some_and(|a| a
             .iter()
@@ -640,11 +666,13 @@ fn register_with(
     )
 }
 
+/// `item`: the item whose passkey is used, or which the new one goes into.
 fn verification(
     vault: &mut impl Vault,
     options: &Value,
     create: bool,
     password: Option<&str>,
+    item: Option<&str>,
 ) -> anyhow::Result<bool> {
     let requirement = if create {
         options["authenticatorSelection"]["userVerification"].as_str()
@@ -663,8 +691,11 @@ fn verification(
         );
         vault.verify_master_password(password)?;
         Ok(true)
-    } else if vault.assume_verified()? {
-        // Opted in: the unlocked vault stands in for the master password.
+    } else if vault.assume_verified()?
+        || item.map_or(Ok(false), |item| vault.item_skips_password(item))?
+    {
+        // Opted in (for all items, or this one): the unlocked vault stands
+        // in for the master password.
         Ok(requirement != "discouraged")
     } else {
         ensure!(requirement != "required", PasskeyError::PasswordRequired);
@@ -726,6 +757,8 @@ mod tests {
         save_error: Option<rbw::error::Error>,
         persisted: bool,
         assume_verified: bool,
+        // Items with `dev.pschmitt.rbw.passkey.skipPassword` on.
+        skip_password: Vec<String>,
         saved: Vec<(Option<String>, serde_json::Value)>,
     }
 
@@ -779,6 +812,13 @@ mod tests {
         }
         fn assume_verified(&mut self) -> anyhow::Result<bool> {
             Ok(self.assume_verified)
+        }
+
+        fn item_skips_password(
+            &mut self,
+            item: &str,
+        ) -> anyhow::Result<bool> {
+            Ok(self.skip_password.iter().any(|skip| skip == item))
         }
     }
 
@@ -1086,16 +1126,46 @@ mod tests {
     }
 
     #[test]
+    fn an_item_can_skip_the_master_password_for_itself() {
+        let mut vault = Fake {
+            skip_password: vec!["mine".to_owned()],
+            ..Fake::default()
+        };
+        // The site requires verification: this item counts as verified...
+        assert!(verification(
+            &mut vault,
+            &stricknani(),
+            true,
+            None,
+            Some("mine")
+        )
+        .unwrap());
+        // ...another item, or a new one, still needs the password.
+        for item in [Some("other"), None] {
+            let error =
+                verification(&mut vault, &stricknani(), true, None, item)
+                    .unwrap_err();
+            assert!(matches!(
+                error.downcast_ref::<PasskeyError>(),
+                Some(PasskeyError::PasswordRequired)
+            ));
+        }
+    }
+
+    #[test]
     fn assume_verified_skips_the_master_password() {
         let mut vault = Fake {
             assume_verified: true,
             ..Fake::default()
         };
-        assert!(verification(&mut vault, &stricknani(), true, None).unwrap());
+        assert!(verification(&mut vault, &stricknani(), true, None, None)
+            .unwrap());
         let mut options = stricknani();
         options["authenticatorSelection"]["userVerification"] =
             json!("discouraged");
-        assert!(!verification(&mut vault, &options, true, None).unwrap());
+        assert!(
+            !verification(&mut vault, &options, true, None, None).unwrap()
+        );
         // The response carries the UV flag (0x04) of a verified user.
         vault.persisted = true;
         let response =

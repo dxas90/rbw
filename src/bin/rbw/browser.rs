@@ -1481,7 +1481,14 @@ fn dispatch(
                             )
                         };
                         let icon_origin = login_icon_origin(entry);
-                        items.push(json!({"id": entry.id, "name": name, "nameRanges": name_ranges, "userRanges": user_ranges, "hits": hits, "iconOrigin": icon_origin, "username": subtitle, "matched": matched, "type": ty, "passkeys": passkeys, "favorite": entry.favorite, "folder": folder_name, "archived": entry.archived, "deleted": entry.deleted, "protected": entry.master_password_reprompt()}));
+                        // For a passkey made in one of the site's logins:
+                        // whether that login skips the master password.
+                        let skip_password = site_only
+                            && crate::item_settings::entry_on(
+                                entry,
+                                crate::item_settings::PASSKEY_SKIP_PASSWORD,
+                            );
+                        items.push(json!({"id": entry.id, "name": name, "nameRanges": name_ranges, "userRanges": user_ranges, "hits": hits, "iconOrigin": icon_origin, "username": subtitle, "matched": matched, "type": ty, "passkeys": passkeys, "favorite": entry.favorite, "folder": folder_name, "archived": entry.archived, "deleted": entry.deleted, "protected": entry.master_password_reprompt(), "skipPassword": skip_password}));
                     }
                     // Archived and trashed hits come last (the popup shows
                     // them in their own section), so the limit drops them

@@ -2237,6 +2237,12 @@
   "passkeySaved": {
     "message": "Passkey gespeichert."
   },
+  "passkeySkipPassword": {
+    "message": "Kein Hauptpasswort für Passkeys"
+  },
+  "passkeySkipPasswordHint": {
+    "message": "Passkeys dieses Eintrags ohne Hauptpasswort verwenden oder anlegen, auch wenn eine Website eine Bestätigung verlangt. Wird am Eintrag gespeichert und synchronisiert."
+  },
   "passkeySyncFailed": {
     "message": "Der Tresor ließ sich nach der Anmeldung bei $P1$ mit einem Passkey nicht synchronisieren. Synchronisiere, bevor du diesen Passkey erneut verwendest.",
     "placeholders": {

@@ -111,6 +111,11 @@ or `programs.rbw.settings.browser.passkeyAssumeVerified = true;` in Home
 Manager. Anyone at your unlocked desktop can then use your passkeys on sites
 that rely on that verification, so keep the lock timeout short.
 
+To do that for one item only, switch on "No master password for passkeys" in
+the item's Advanced section in the editor. It is kept on the item as a custom
+field, so it syncs and also covers `rbw passkey remote`; see
+[per-item settings](passkeys.md#per-item-settings).
+
 Browsers keep every extension off a few of their own sites, so rbw can neither
 fill nor answer passkey prompts there, and the browser shows its own security-key
 prompt instead; the popup says so when it opens on one. Firefox's list is the

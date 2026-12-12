@@ -71,6 +71,15 @@
 
 ### Added
 
+* Per-item settings, kept on the item as custom fields named
+  `dev.pschmitt.rbw.<area>.<setting>` (on when `true`), so they sync and can
+  be set in Bitwarden's web vault too. The first,
+  `dev.pschmitt.rbw.passkey.skipPassword`, uses (or creates) the item's
+  passkeys without the master password, also when the site requires user
+  verification: `browser.passkeyAssumeVerified` and
+  `passkeyRemoteSkipPassword` for one item. The browser extension's editor
+  shows it as a switch in the item's Advanced section. See
+  `docs/passkeys.md`.
 * `rbw passkey remote --camera` can switch cameras while it looks for the
   code: a list in the window's header, `c` for the list in the full-screen
   interface (the next camera in the line preview). It offers the cameras

@@ -615,6 +615,12 @@ let vaultListed = false;
 // `browser.passkeyAssumeVerified` in rbw's config: an unlocked vault counts as
 // WebAuthn user verification, so required verification asks for nothing.
 let passkeyAssumeVerified = false;
+// Settings of rbw for one item, kept as custom fields named `dev.pschmitt.rbw.<area>.<setting>` (on when "true"):
+// they sync with the item and can be set in Bitwarden's web vault too. See `item_settings.rs`.
+const ITEM_SKIP_PASSWORD = "dev.pschmitt.rbw.passkey.skipPassword";
+const ITEM_SETTINGS = [ITEM_SKIP_PASSWORD];
+function isItemSetting(field) { return ITEM_SETTINGS.includes(field?.name?.trim()); }
+function itemSettingOn(fields, name) { return (fields || []).some(field => field?.name?.trim() === name && String(field.value ?? "").trim().toLowerCase() === "true"); }
 // The account has an enrolled fingerprint: a scan can verify a passkey too.
 let passkeyFingerprint = false;
 async function refresh(knownStatus = null, skipList = false) {
@@ -1193,7 +1199,7 @@ async function openDetail(item, trashed = false, from) {
     }
   }
   if (detail.cipher.notes) content.append(noteField(detail.cipher.notes, item));
-  const customFields = detail.cipher.fields || [];
+  const customFields = (detail.cipher.fields || []).filter(field => !isItemSetting(field));
   const orderedCustomFields = data.type === "card"
     ? customFields.map((field, index) => ({ field, index })).sort((left, right) => {
         const leftIsPin = left.field.name?.trim().toLowerCase() === "pin";
@@ -1599,7 +1605,9 @@ function editItem(fresh = false, draft = null, defaults = null) {
   $("edit-uris").replaceChildren(); for (const uri of cipher.data.uris || []) addUri(uri);
   if (!$("edit-uris").children.length) addUri();
   labelUriDefaults().catch(() => {});
-  $("custom-fields").replaceChildren(); for (const field of cipher.fields || []) addCustom(field);
+  // rbw's own settings of the item are fields too (`dev.pschmitt.rbw.…`): known ones get a switch instead.
+  $("custom-fields").replaceChildren(); for (const field of cipher.fields || []) if (!isItemSetting(field)) addCustom(field);
+  $("edit-passkey-skip-password").checked = itemSettingOn(cipher.fields, ITEM_SKIP_PASSWORD);
   // Autofill exclusion is a browser preference keyed by item ID, so new items get it after saving.
   $("edit-no-autofill").checked = !!currentItem && (draft ? draft.noAutofill : Array.isArray(preference.autofillExcludedItems) && preference.autofillExcludedItems.includes(currentItem));
   $("edit-no-autofill").disabled = !currentItem;
@@ -1655,6 +1663,7 @@ function editorCipher() {
     const type = card.querySelector(".custom-type-select")?.value || "text";
     return { name, value: type === "boolean" ? String(card.querySelector(".custom-bool-input")?.checked === true) : card.querySelector(".custom-value-input")?.value || "", type };
   });
+  if ($("edit-passkey-skip-password").checked) fields.push({ name: ITEM_SKIP_PASSWORD, value: "true", type: "boolean" });
   return { name: $("edit-name").value, folder: editFolder(), notes: $("edit-notes").value || null, data, fields, ...($("edit-reprompt").checked ? { reprompt: true } : {}) };
 }
 function editorDraft() { return { account: $("edit-account-row").hidden ? null : $("edit-account").value, item: currentItem, revision: editRevision, cipher: editorCipher(), removePasskeys: [...removedPasskeys], noAutofill: $("edit-no-autofill").checked }; }
@@ -1809,7 +1818,9 @@ async function showApproval(id) {
       text: replacement.username ? t("replacePasskeyTextUser", pending.rp || host, replacement.username) : t("replacePasskeyText", pending.rp || host),
       confirm: t("replacePasskey"), danger: true
     })) return;
-    if (pending.verification !== "required" || passkeyAssumeVerified) return complete(row, item, replacement);
+    // The item's own setting (`dev.pschmitt.rbw.passkey.skipPassword`) does the same for it alone.
+    const itemSkips = !!item && result.items.some(entry => entry.id === item && entry.skipPassword === true);
+    if (pending.verification !== "required" || passkeyAssumeVerified || itemSkips) return complete(row, item, replacement);
     // Required WebAuthn verification comes after choosing the account: an
     // unlocked agent alone is never reported as user verification unless
     // the user opted in (`passkeyAssumeVerified`).
