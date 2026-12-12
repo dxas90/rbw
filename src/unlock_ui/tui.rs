@@ -97,9 +97,14 @@ pub struct TuiScreen {
     // Kitty graphics through tmux: the picture's id and cells, drawn as
     // Unicode placeholders.
     placeholder: Option<(u8, Rect)>,
-    // The camera in use, and whether there is another to switch to.
-    camera_label: Option<String>,
-    switchable: bool,
+    // The cameras, the one in use, what went wrong with the one before,
+    // and the line marked in the open list of them.
+    cameras: Vec<String>,
+    current: usize,
+    note: Option<String>,
+    chooser: Option<usize>,
+    // No picture of this camera yet.
+    waiting: bool,
     footer: Option<String>,
 }
 
@@ -164,8 +169,11 @@ impl TuiScreen {
             picture_area: Rect::default(),
             graphics: false,
             placeholder: None,
-            camera_label: None,
-            switchable: false,
+            cameras: Vec::new(),
+            current: 0,
+            note: None,
+            chooser: None,
+            waiting: true,
             footer: None,
         };
         execute!(screen.terminal.backend_mut(), EnterAlternateScreen, Hide)?;
@@ -182,15 +190,38 @@ impl TuiScreen {
         self.graphics = graphics;
         self.picture = None;
         self.placeholder = None;
+        self.waiting = true;
         let _ = self.draw();
     }
 
-    /// Name the camera in use; `switchable`: `c` goes on with the next one.
-    pub fn set_camera(&mut self, label: &str, switchable: bool) {
-        self.camera_label = Some(label.to_owned());
-        self.switchable = switchable;
+    /// The cameras to choose from (`c` opens the list), the one in use,
+    /// and what went wrong with the one before.
+    pub fn set_cameras(
+        &mut self,
+        cameras: &[String],
+        current: usize,
+        note: Option<&str>,
+    ) {
+        self.cameras = cameras.to_vec();
+        self.current = current;
+        self.note = note.map(str::to_owned);
+        self.chooser = None;
         self.picture = None;
+        self.placeholder = None;
+        self.waiting = true;
         let _ = self.draw();
+    }
+
+    /// Whether the camera list covers the picture: graphics drawn over the
+    /// screen must make way for it.
+    pub fn choosing_camera(&self) -> bool {
+        self.chooser.is_some()
+    }
+
+    /// A picture was drawn over the screen (kitty graphics): no more
+    /// waiting for the camera.
+    pub fn drawn(&mut self) {
+        self.waiting = false;
     }
 
     /// The picture `id`, sent with `U=1` (a virtual placement), goes into
@@ -202,6 +233,7 @@ impl TuiScreen {
         (x, y, width, height): (u16, u16, u16, u16),
     ) {
         self.placeholder = Some((id, Rect::new(x, y, width, height)));
+        self.waiting = false;
     }
 
     /// Where the picture goes, in cells: column, row, width, height.
@@ -220,6 +252,7 @@ impl TuiScreen {
     ) -> anyhow::Result<()> {
         if !self.graphics {
             self.picture = Some((width, height, rgb.to_vec()));
+            self.waiting = false;
         }
         self.tick()
     }
@@ -246,15 +279,17 @@ impl TuiScreen {
                 }
                 Ok(count) => {
                     let keys = &keys[..count];
-                    if self.page == Page::Camera
+                    if keys.contains(&0x03) {
+                        self.cancel = true;
+                    } else if let Some(line) = self.chooser {
+                        self.choose_camera(keys, line);
+                    } else if self.page == Page::Camera
+                        && self.cameras.len() > 1
                         && keys.iter().any(|key| matches!(key, b'c' | b'C'))
                     {
-                        super::request_camera_switch();
-                    }
-                    // A lone Escape, not the start of an arrow key.
-                    if keys
-                        .iter()
-                        .any(|key| matches!(key, b'q' | b'Q' | 0x03))
+                        self.chooser = Some(self.current);
+                    } else if keys.iter().any(|key| matches!(key, b'q' | b'Q'))
+                        // A lone Escape, not the start of an arrow key.
                         || keys == [0x1b]
                     {
                         self.cancel = true;
@@ -266,6 +301,38 @@ impl TuiScreen {
         self.draw()?;
         anyhow::ensure!(!self.cancel, "cancelled");
         Ok(())
+    }
+
+    /// Keys while the camera list is open: arrows (or j/k) move, Enter or
+    /// a digit picks, Escape, `q` or `c` closes it.
+    fn choose_camera(&mut self, keys: &[u8], line: usize) {
+        let last = self.cameras.len().saturating_sub(1);
+        let pick = match keys {
+            b"\x1b[A" | b"\x1bOA" | b"k" => {
+                self.chooser = Some(line.saturating_sub(1));
+                None
+            }
+            b"\x1b[B" | b"\x1bOB" | b"j" => {
+                self.chooser = Some((line + 1).min(last));
+                None
+            }
+            b"\r" | b"\n" => Some(line),
+            [digit @ b'1'..=b'9'] => {
+                let index = usize::from(digit - b'1');
+                (index <= last).then_some(index)
+            }
+            b"\x1b" | b"q" | b"Q" | b"c" | b"C" => {
+                self.chooser = None;
+                None
+            }
+            _ => None,
+        };
+        if let Some(index) = pick {
+            self.chooser = None;
+            if index != self.current {
+                super::request_camera(super::CameraRequest::Pick(index));
+            }
+        }
     }
 
     /// Stay for `duration` at most, or until the user presses a key that
@@ -297,8 +364,12 @@ impl TuiScreen {
             .unwrap_or(0);
         let camera = Camera {
             hint: &self.hint,
-            label: self.camera_label.as_deref(),
-            switchable: self.switchable,
+            label: self.cameras.get(self.current).map(String::as_str),
+            switchable: self.cameras.len() > 1,
+            cameras: &self.cameras,
+            chooser: self.chooser,
+            note: self.note.as_deref(),
+            waiting: self.waiting,
             picture: self.picture.as_ref(),
             placeholder: self.placeholder,
         };
@@ -405,11 +476,94 @@ fn draw_strip(frame: &mut Frame<'_>, area: Rect, progress: &Progress) {
 }
 
 /// Draw the whole screen; returns where the camera picture goes.
+/// The list of cameras, over the middle of the picture.
+fn draw_camera_list(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    cameras: &[String],
+    marked: usize,
+) {
+    let widest = cameras
+        .iter()
+        .map(|camera| camera.chars().count())
+        .max()
+        .unwrap_or(0);
+    let width = u16::try_from(widest + 10)
+        .unwrap_or(u16::MAX)
+        .max(30)
+        .min(area.width);
+    let height = u16::try_from(cameras.len() + 4)
+        .unwrap_or(u16::MAX)
+        .min(area.height);
+    if width < 12 || height < 5 {
+        return;
+    }
+    let list = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    frame.render_widget(Clear, list);
+    frame.render_widget(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(ACCENT))
+            .title(" Camera ")
+            .style(Style::default().bg(CARD)),
+        list,
+    );
+    let mut lines: Vec<Line<'_>> = cameras
+        .iter()
+        .enumerate()
+        .map(|(index, camera)| {
+            let number = if index < 9 {
+                format!("{} ", index + 1)
+            } else {
+                "  ".to_owned()
+            };
+            if index == marked {
+                Line::styled(
+                    format!("› {number}{camera}"),
+                    Style::default().fg(LIGHT).add_modifier(Modifier::BOLD),
+                )
+            } else {
+                Line::styled(
+                    format!("  {number}{camera}"),
+                    Style::default().fg(INK),
+                )
+            }
+        })
+        .collect();
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(
+        "↑/↓ · Enter uses it · Esc closes",
+        Style::default().fg(MUTED),
+    ));
+    frame.render_widget(
+        Paragraph::new(lines),
+        Rect::new(
+            list.x + 2,
+            list.y + 1,
+            list.width.saturating_sub(4),
+            list.height.saturating_sub(2),
+        ),
+    );
+}
+
 /// What the camera page shows.
 struct Camera<'a> {
     hint: &'a str,
     label: Option<&'a str>,
     switchable: bool,
+    cameras: &'a [String],
+    // The open list of cameras: the line marked.
+    chooser: Option<usize>,
+    // What went wrong with the camera before.
+    note: Option<&'a str>,
+    // No picture yet: says the camera is starting.
+    waiting: bool,
     // Drawn with half blocks.
     picture: Option<&'a (u32, u32, Vec<u8>)>,
     // Drawn by the terminal, from placeholders.
@@ -457,9 +611,11 @@ fn draw_screen(
                 );
                 top += 3;
             }
+            let (line, color) =
+                camera.note.map_or((camera.hint, INK), |note| (note, ERROR));
             frame.render_widget(
-                Paragraph::new(camera.hint)
-                    .style(Style::default().fg(INK))
+                Paragraph::new(line)
+                    .style(Style::default().fg(color))
                     .wrap(Wrap { trim: true }),
                 Rect::new(inner.x, top, inner.width, 1),
             );
@@ -470,6 +626,26 @@ fn draw_screen(
                 inner.width,
                 footer_area.y.saturating_sub(top + 1),
             );
+            if camera.waiting {
+                let label = camera.label.map_or_else(
+                    || "Starting the camera\u{2026}".to_owned(),
+                    |label| format!("Starting {label}\u{2026}"),
+                );
+                let spinner = SPINNER
+                    [usize::try_from(tick).unwrap_or(0) % SPINNER.len()];
+                let middle = picture_area.y + picture_area.height / 2;
+                frame.render_widget(
+                    Paragraph::new(format!("{spinner}  {label}"))
+                        .style(Style::default().fg(MUTED))
+                        .alignment(ratatui::layout::Alignment::Center),
+                    Rect::new(
+                        picture_area.x,
+                        middle.min(picture_area.bottom().saturating_sub(1)),
+                        picture_area.width,
+                        u16::from(picture_area.height > 0),
+                    ),
+                );
+            }
             if let Some((id, cells)) = camera.placeholder {
                 super::placeholder::draw(
                     frame.buffer_mut(),
@@ -495,13 +671,16 @@ fn draw_screen(
                 keys.push_str(" · ");
             }
             if camera.switchable {
-                keys.push_str("c switches camera · ");
+                keys.push_str("c chooses the camera · ");
             }
             keys.push_str("q cancels");
             frame.render_widget(
                 Paragraph::new(keys).style(Style::default().fg(MUTED)),
                 footer_area,
             );
+            if let Some(line) = camera.chooser {
+                draw_camera_list(frame, picture_area, camera.cameras, line);
+            }
         }
         (Page::Status, Some(true)) => {
             let lines = vec![
@@ -868,9 +1047,24 @@ mod tests {
         assert!(text.contains("Hold the QR code up"));
         assert!(text.contains("▀"));
         assert!(text.contains(
-            "Front camera (/dev/video0) · c switches camera · q cancels"
+            "Front camera (/dev/video0) · c chooses the camera · q cancels"
         ));
         assert!(area.width > 0 && area.height > 0);
+    }
+
+    #[test]
+    fn the_camera_page_says_it_waits_for_the_first_picture() {
+        let mut terminal = Terminal::new(TestBackend::new(90, 30)).unwrap();
+        let mut shown = camera("hint", None);
+        shown.label = Some("Desk camera (/dev/video2)");
+        terminal
+            .draw(|frame| {
+                draw_screen(frame, &steps(), Page::Camera, &shown, None, 0);
+            })
+            .unwrap();
+        assert!(
+            text(&terminal).contains("Starting Desk camera (/dev/video2)")
+        );
     }
 
     #[test]
@@ -904,9 +1098,35 @@ mod tests {
             hint,
             label: None,
             switchable: false,
+            cameras: &[],
+            chooser: None,
+            note: None,
+            waiting: picture.is_none(),
             picture,
             placeholder: None,
         }
+    }
+
+    #[test]
+    fn the_camera_list_marks_a_line_and_a_failure_is_said() {
+        let mut terminal = Terminal::new(TestBackend::new(90, 30)).unwrap();
+        let cameras = [
+            "Insta360 Link (/dev/video0)".to_owned(),
+            "Desk camera (/dev/video4)".to_owned(),
+        ];
+        let mut shown = camera("hint", None);
+        shown.cameras = &cameras;
+        shown.chooser = Some(1);
+        shown.note = Some("Desk camera (/dev/video4) gave no picture");
+        terminal
+            .draw(|frame| {
+                draw_screen(frame, &steps(), Page::Camera, &shown, None, 0);
+            })
+            .unwrap();
+        let text = text(&terminal);
+        assert!(text.contains("1 Insta360 Link (/dev/video0)"));
+        assert!(text.contains("› 2 Desk camera (/dev/video4)"));
+        assert!(text.contains("gave no picture"));
     }
 
     #[test]

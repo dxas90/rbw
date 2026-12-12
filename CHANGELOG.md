@@ -72,9 +72,13 @@
 ### Added
 
 * `rbw passkey remote --camera` can switch cameras while it looks for the
-  code: `c` in the terminal interfaces, a button in the window's header.
-  It goes round the cameras that give pictures it can read (not, say, an
-  infrared one); the camera in use is named below the picture.
+  code: a list in the window's header, `c` for the list in the full-screen
+  interface (the next camera in the line preview). It offers the cameras
+  that give pictures it can read: not an infrared one, nor the raw nodes
+  of cameras that need a media pipeline (Intel IPU6 laptops show dozens).
+  A camera that gives no picture within 8 seconds, or fails, is left for
+  the one before, with a word why; the camera stays responsive while one
+  hangs. The window says "Starting the camera…" until the first picture.
 * `rbw passkey remote` also creates passkeys: when the other device asks for
   a new one (a site's "add a passkey" or "sign up" with a phone), rbw
   registers it as the browser extension and `rbw passkey create` do, after

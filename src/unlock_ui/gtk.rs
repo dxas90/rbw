@@ -732,6 +732,9 @@ pub(super) fn choose(
 pub struct Preview {
     window: gtk::Window,
     picture: gtk::Picture,
+    // Over the picture until the camera's first one is there.
+    waiting: gtk::Box,
+    waiting_label: gtk::Label,
     stack: gtk::Stack,
     strip: gtk::Box,
     cells: Vec<(gtk::Box, gtk::Label)>,
@@ -744,13 +747,15 @@ pub struct Preview {
     done_detail: gtk::Label,
     hint: gtk::Label,
     cancel_button: gtk::Button,
-    // Goes on with the next camera; shown when there is one.
-    switch_button: gtk::Button,
+    // The cameras to choose from; shown when there are several. `syncing`:
+    // the list is being set here, not chosen from.
+    camera_list: gtk::DropDown,
+    syncing: Rc<Cell<bool>>,
     switchable: bool,
     cancel: Rc<Cell<bool>>,
     // What the camera page says, to show again when it comes back.
     camera_hint: String,
-    camera_label: Option<String>,
+    camera_note: Option<String>,
 }
 
 /// One step in the checklist: its mark (to do, a spinner, done, failed),
@@ -836,6 +841,9 @@ impl Row {
     }
 }
 
+/// What the camera page says until the first picture is there.
+const CAMERA_WAIT: &str = "Starting the camera\u{2026}";
+
 impl Preview {
     pub fn open(hint: &str) -> anyhow::Result<Self> {
         gtk::init().context("could not open GTK window")?;
@@ -851,12 +859,20 @@ impl Preview {
         header.set_show_title_buttons(false);
         let cancel_button = gtk::Button::with_label("Cancel");
         header.pack_start(&cancel_button);
-        let switch_button =
-            gtk::Button::from_icon_name("camera-switch-symbolic");
-        switch_button.set_tooltip_text(Some("Switch camera"));
-        switch_button.set_visible(false);
-        switch_button.connect_clicked(|_| super::request_camera_switch());
-        header.pack_end(&switch_button);
+        let camera_list = gtk::DropDown::from_strings(&[]);
+        camera_list.set_tooltip_text(Some("Camera"));
+        camera_list.set_visible(false);
+        let syncing = Rc::new(Cell::new(false));
+        let quiet = syncing.clone();
+        camera_list.connect_selected_notify(move |list| {
+            if quiet.get() {
+                return;
+            }
+            if let Ok(index) = usize::try_from(list.selected()) {
+                super::request_camera(super::CameraRequest::Pick(index));
+            }
+        });
+        header.pack_end(&camera_list);
         window.set_titlebar(Some(&header));
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         // The steps; empty and hidden until the first one is known.
@@ -882,7 +898,20 @@ impl Preview {
             .transition_duration(150)
             .build();
         stack.set_size_request(640, 360);
-        stack.add_named(&picture, Some("camera"));
+        let waiting = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        waiting.set_halign(gtk::Align::Center);
+        waiting.set_valign(gtk::Align::Center);
+        let waiting_spinner = gtk::Spinner::new();
+        waiting_spinner.set_size_request(32, 32);
+        waiting_spinner.start();
+        waiting.append(&waiting_spinner);
+        let waiting_label = gtk::Label::new(Some(CAMERA_WAIT));
+        waiting_label.add_css_class("dim-label");
+        waiting.append(&waiting_label);
+        let camera_page = gtk::Overlay::new();
+        camera_page.set_child(Some(&picture));
+        camera_page.add_overlay(&waiting);
+        stack.add_named(&camera_page, Some("camera"));
         let status = gtk::Box::new(gtk::Orientation::Vertical, 6);
         status.set_margin_top(12);
         status.set_margin_start(12);
@@ -975,6 +1004,8 @@ impl Preview {
         Ok(Self {
             window,
             picture,
+            waiting,
+            waiting_label,
             stack,
             strip,
             cells: Vec::new(),
@@ -987,42 +1018,66 @@ impl Preview {
             done_detail,
             hint: label,
             cancel_button,
-            switch_button,
+            camera_list,
+            syncing,
             switchable: false,
             cancel,
             camera_hint: hint.to_owned(),
-            camera_label: None,
+            camera_note: None,
         })
     }
 
     /// Show the camera's pictures again, after a state (the window can open
     /// on the unlock, before the camera starts).
     pub fn camera(&mut self) {
-        self.hint.set_text(&self.camera_text());
+        self.camera_hint_shown();
         self.hint.set_visible(true);
-        self.switch_button.set_visible(self.switchable);
+        self.camera_list.set_visible(self.switchable);
         self.cancel_button.set_label("Cancel");
         self.stack.set_visible_child_name("camera");
         self.strip.set_visible(!self.cells.is_empty());
         pump();
     }
 
-    /// Name the camera in use; `switchable`: the header offers the next.
-    pub fn set_camera(&mut self, label: &str, switchable: bool) {
-        self.camera_label = Some(label.to_owned());
-        self.switchable = switchable;
+    /// The cameras to choose from (a list in the header), the one in use,
+    /// and what went wrong with the one before.
+    pub fn set_cameras(
+        &mut self,
+        cameras: &[String],
+        current: usize,
+        note: Option<&str>,
+    ) {
+        self.switchable = cameras.len() > 1;
+        self.camera_note = note.map(str::to_owned);
+        let names: Vec<&str> = cameras.iter().map(String::as_str).collect();
+        self.syncing.set(true);
+        self.camera_list
+            .set_model(Some(&gtk::StringList::new(&names)));
+        self.camera_list
+            .set_selected(u32::try_from(current).unwrap_or(0));
+        self.syncing.set(false);
+        // Until this camera's first picture: the last one was another's.
+        self.picture.set_paintable(None::<&gtk::gdk::Paintable>);
+        let label = cameras.get(current).map_or("the camera", String::as_str);
+        self.waiting_label
+            .set_text(&format!("Starting {label}\u{2026}"));
+        self.waiting.set_visible(true);
         if self.stack.visible_child_name().as_deref() == Some("camera") {
-            self.hint.set_text(&self.camera_text());
-            self.switch_button.set_visible(switchable);
+            self.camera_hint_shown();
+            self.camera_list.set_visible(self.switchable);
         }
         pump();
     }
 
-    fn camera_text(&self) -> String {
-        self.camera_label.as_ref().map_or_else(
-            || self.camera_hint.clone(),
-            |label| format!("{}\n{label}", self.camera_hint),
-        )
+    /// The camera page's line: what to do, or what went wrong.
+    fn camera_hint_shown(&self) {
+        if let Some(note) = &self.camera_note {
+            self.hint.set_text(note);
+            self.hint.add_css_class("error");
+        } else {
+            self.hint.set_text(&self.camera_hint);
+            self.hint.remove_css_class("error");
+        }
     }
 
     /// Show where the sign-in stands: the strip of steps, and in place of
@@ -1093,7 +1148,8 @@ impl Preview {
         // dialogs.
         self.strip.set_visible(false);
         self.hint.set_visible(false);
-        self.switch_button.set_visible(false);
+        self.camera_list.set_visible(false);
+        self.hint.remove_css_class("error");
         self.cancel_button.set_label(if progress.outcome.is_none() {
             "Cancel"
         } else {
@@ -1146,6 +1202,7 @@ impl Preview {
             stride,
         );
         self.picture.set_paintable(Some(&texture));
+        self.waiting.set_visible(false);
         pump();
         anyhow::ensure!(!self.cancel.get(), "camera scan cancelled");
         Ok(())

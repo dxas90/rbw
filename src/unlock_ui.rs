@@ -8,19 +8,29 @@ mod tui;
 
 pub use tui::TuiScreen;
 
-// The user asked for the next camera (`c` in the terminal, the window's
-// button); the camera loop takes it.
-static CAMERA_SWITCH: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Ask the camera scan to go on with the next camera.
-pub fn request_camera_switch() {
-    CAMERA_SWITCH.store(true, std::sync::atomic::Ordering::SeqCst);
+/// Another camera the user asked for while the scan looks for the code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraRequest {
+    /// The next one in the list (`c` in the line preview).
+    Next,
+    /// This one of the list the interface was given.
+    Pick(usize),
 }
 
-/// Whether the user asked for the next camera since the last call.
-pub fn take_camera_switch() -> bool {
-    CAMERA_SWITCH.swap(false, std::sync::atomic::Ordering::SeqCst)
+// Taken by the camera loop.
+static CAMERA_REQUEST: std::sync::Mutex<Option<CameraRequest>> =
+    std::sync::Mutex::new(None);
+
+/// Ask the camera scan to go on with another camera.
+pub fn request_camera(request: CameraRequest) {
+    if let Ok(mut slot) = CAMERA_REQUEST.lock() {
+        *slot = Some(request);
+    }
+}
+
+/// The camera the user asked for since the last call.
+pub fn take_camera_request() -> Option<CameraRequest> {
+    CAMERA_REQUEST.lock().ok().and_then(|mut slot| slot.take())
 }
 
 use anyhow::Context as _;
@@ -130,7 +140,12 @@ impl Preview {
         match self.0 {}
     }
 
-    pub fn set_camera(&mut self, _label: &str, _switchable: bool) {
+    pub fn set_cameras(
+        &mut self,
+        _cameras: &[String],
+        _current: usize,
+        _note: Option<&str>,
+    ) {
         match self.0 {}
     }
 }

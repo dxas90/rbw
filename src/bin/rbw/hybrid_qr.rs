@@ -219,12 +219,41 @@ impl Preview {
         }
     }
 
-    /// Name the camera in use; `switchable`: there is another one.
-    fn set_camera(&mut self, label: &str, switchable: bool) {
+    /// The cameras to choose from, the one in use, and what went wrong
+    /// with the one before.
+    fn set_cameras(
+        &mut self,
+        cameras: &[String],
+        current: usize,
+        note: Option<&str>,
+    ) {
         match self {
-            Self::Window(window) => window.set_camera(label, switchable),
-            Self::Screen(screen, _) => screen.set_camera(label, switchable),
-            Self::Kitty(_) => {}
+            Self::Window(window) => {
+                window.set_cameras(cameras, current, note);
+            }
+            Self::Screen(screen, _) => {
+                screen.set_cameras(cameras, current, note);
+            }
+            Self::Kitty(_) => {
+                // Lines: the note, then the rows the pictures go to are
+                // drawn again from the place saved.
+                if let Some(note) = note {
+                    eprint!("\x1b8\r\x1b[1A\x1b[2K{note}\x1b8");
+                }
+            }
+        }
+    }
+
+    /// Keep it responsive while no picture comes. Fails once the user
+    /// cancelled.
+    fn tick(&mut self) -> anyhow::Result<()> {
+        match self {
+            Self::Window(window) => window.tick(),
+            Self::Screen(screen, _) => screen.tick(),
+            Self::Kitty(kitty) => {
+                anyhow::ensure!(!kitty.cancelled(), "camera scan cancelled");
+                Ok(())
+            }
         }
     }
 
@@ -237,10 +266,15 @@ impl Preview {
             ),
             Self::Kitty(kitty) => kitty.show(picture),
             Self::Screen(screen, Some(kitty)) => {
-                if let Some((id, cells)) =
-                    kitty.show_at(picture, screen.picture_cells())?
-                {
-                    screen.placeholder(id, cells);
+                if screen.choosing_camera() && !kitty.placeholders {
+                    // Drawn over the screen, the picture would cover the
+                    // list of cameras.
+                    kitty.clear();
+                    return screen.tick();
+                }
+                match kitty.show_at(picture, screen.picture_cells())? {
+                    Some((id, cells)) => screen.placeholder(id, cells),
+                    None => screen.drawn(),
                 }
                 screen.tick()
             }
@@ -449,6 +483,28 @@ impl KittyPreview {
         Ok(None)
     }
 
+    /// Take the pictures off the screen; the next one is drawn afresh.
+    fn clear(&mut self) {
+        use std::io::Write as _;
+        if self.shown == 0 {
+            return;
+        }
+        let mut err = Vec::new();
+        let ids = if self.placeholders {
+            PLACEHOLDER_IDS.map(u32::from)
+        } else {
+            [1, 2]
+        };
+        for id in ids {
+            let _ =
+                self.command(&mut err, &format!("a=d,d=I,i={id},q=2"), b"");
+        }
+        self.shown = 0;
+        let mut out = self.out();
+        let _ = out.write_all(&err);
+        let _ = out.flush();
+    }
+
     /// One graphics command (an APC sequence), wrapped for tmux when needed.
     fn command(
         &self,
@@ -493,7 +549,9 @@ impl KittyPreview {
                 .iter()
                 .any(|key| matches!(key, b'q' | b'Q' | 0x03 | 0x1b));
             if keys.iter().any(|key| matches!(key, b'c' | b'C')) {
-                rbw::unlock_ui::request_camera_switch();
+                rbw::unlock_ui::request_camera(
+                    rbw::unlock_ui::CameraRequest::Next,
+                );
             }
         }
         stop
@@ -634,45 +692,88 @@ impl Drop for KittyPreview {
 /// Watch a V4L2 camera until a QR code with a FIDO URL is in view.
 ///
 /// With a `preview`, every picture is shown to the user as it is looked at,
-/// and the user can go on with the next camera (`c`, the window's button).
+/// and the user can pick another camera (`c`, the window's list). A camera
+/// that gives no picture is left for the one before, with a word why.
 pub fn from_camera(
     device: &str,
     timeout: Duration,
     mut preview: Option<&mut Preview>,
 ) -> anyhow::Result<Zeroizing<String>> {
-    let cameras = cameras();
-    let mut device = device.to_owned();
+    let mut cameras = cameras();
+    if !cameras.iter().any(|(path, _)| path == device) {
+        // Named by hand or in the settings: first, as it is.
+        cameras.insert(0, (device.to_owned(), String::new()));
+    }
+    let labels: Vec<String> = cameras
+        .iter()
+        .map(|(path, name)| {
+            if name.is_empty() {
+                path.clone()
+            } else {
+                format!("{name} ({path})")
+            }
+        })
+        .collect();
+    let mut current = cameras
+        .iter()
+        .position(|(path, _)| path == device)
+        .unwrap_or(0);
+    // The last camera that gave pictures, and those that gave none.
+    let mut working: Option<usize> = None;
+    let mut failed: Vec<usize> = Vec::new();
+    let mut note: Option<String> = None;
     // A request from before the scan is not for it.
-    rbw::unlock_ui::take_camera_switch();
+    rbw::unlock_ui::take_camera_request();
     loop {
         if let Some(preview) = preview.as_mut() {
-            let label = cameras
-                .iter()
-                .find(|(path, _)| *path == device)
-                .map_or_else(
-                    || device.clone(),
-                    |(path, name)| format!("{name} ({path})"),
-                );
-            let others = cameras.iter().any(|(path, _)| *path != device);
-            preview.set_camera(&label, others);
+            preview.set_cameras(&labels, current, note.as_deref());
         }
         // Each camera gets the whole time: switching means someone is there.
         let deadline = Instant::now() + timeout;
-        match watch(&device, deadline, preview.as_deref_mut())? {
+        match watch(&cameras[current].0, deadline, preview.as_deref_mut())? {
             Watched::Found(url) => return Ok(url),
-            Watched::Switch => {
-                if let Some(next) = next_camera(&cameras, &device) {
-                    device = next;
+            Watched::Switch(request) => {
+                working = Some(current);
+                note = None;
+                current = match request {
+                    rbw::unlock_ui::CameraRequest::Pick(index)
+                        if index < cameras.len() =>
+                    {
+                        index
+                    }
+                    _ => (current + 1) % cameras.len(),
+                };
+            }
+            Watched::Failed { error, pictures } => {
+                if pictures {
+                    working = Some(current);
                 }
+                failed.push(current);
+                let Some(back) =
+                    fall_back(working, &failed, current, cameras.len())
+                else {
+                    return Err(error.context(format!(
+                        "no camera gave pictures ({} last)",
+                        labels[current]
+                    )));
+                };
+                note = Some(format!(
+                    "{} gave no picture ({error:#}); back to {}.",
+                    labels[current], labels[back]
+                ));
+                current = back;
             }
         }
     }
 }
 
-/// The cameras the scan can read (MJPEG or YUYV pictures; not, say, an
-/// infrared one), as path and name, in the order of their paths.
+/// The cameras the scan can read, as path and name, in the order of their
+/// paths: capture devices with MJPEG or YUYV pictures. Not an infrared one,
+/// and not the raw nodes of a camera that needs a media pipeline set up
+/// first (Intel IPU6 laptops have dozens): those carry `I/O MC`.
 fn cameras() -> Vec<(String, String)> {
     use linuxvideo::format::PixelFormat;
+    use linuxvideo::CapabilityFlags;
     let Ok(devices) = linuxvideo::list() else {
         return Vec::new();
     };
@@ -680,10 +781,10 @@ fn cameras() -> Vec<(String, String)> {
         .filter_map(Result::ok)
         .filter_map(|device| {
             let capabilities = device.capabilities().ok()?;
-            capabilities
-                .device_capabilities()
-                .contains(linuxvideo::CapabilityFlags::VIDEO_CAPTURE)
-                .then_some(())?;
+            let flags = capabilities.device_capabilities();
+            (flags.contains(CapabilityFlags::VIDEO_CAPTURE)
+                && !flags.contains(CapabilityFlags::IO_MC))
+            .then_some(())?;
             device
                 .formats(linuxvideo::BufType::VIDEO_CAPTURE)
                 .filter_map(Result::ok)
@@ -704,49 +805,152 @@ fn cameras() -> Vec<(String, String)> {
     cameras
 }
 
-/// The camera after `device`, round the list.
-fn next_camera(cameras: &[(String, String)], device: &str) -> Option<String> {
-    let at = cameras.iter().position(|(path, _)| path == device);
-    let next = at.map_or(0, |at| (at + 1) % cameras.len());
-    cameras.get(next).map(|(path, _)| path.clone())
+/// The camera to go back to after `current` failed: the last one that gave
+/// pictures, else the first one not yet `failed`.
+fn fall_back(
+    working: Option<usize>,
+    failed: &[usize],
+    current: usize,
+    count: usize,
+) -> Option<usize> {
+    working
+        .filter(|at| *at != current)
+        .or_else(|| (0..count).find(|at| !failed.contains(at)))
 }
 
 enum Watched {
     Found(Zeroizing<String>),
-    /// The user asked for the next camera.
-    Switch,
+    /// The user asked for another camera.
+    Switch(rbw::unlock_ui::CameraRequest),
+    /// The camera failed; `pictures`: it gave some before.
+    Failed {
+        error: anyhow::Error,
+        pictures: bool,
+    },
 }
 
+// How long a camera may take for its first picture.
+const FIRST_PICTURE: Duration = Duration::from_secs(8);
+
 /// Watch one camera until the code is in view, the user asks for another
-/// camera, or `deadline`.
+/// camera, it fails, or `deadline`. The pictures come from a thread of
+/// their own: a camera that hangs does not take the window with it.
 fn watch(
     device: &str,
     deadline: Instant,
     mut preview: Option<&mut Preview>,
 ) -> anyhow::Result<Watched> {
-    use linuxvideo::format::{PixFormat, PixelFormat};
-    let camera = linuxvideo::Device::open(Path::new(device))
-        .with_context(|| format!("could not open the camera {device}"))?;
-    let capture = camera
-        .video_capture(PixFormat::new(1280, 720, PixelFormat::MJPG))
-        .with_context(|| format!("could not set up the camera {device}"))?;
-    let format = capture.format();
-    let (width, height) = (format.width(), format.height());
-    let mjpeg = format.pixel_format() == PixelFormat::MJPG;
-    anyhow::ensure!(
-        mjpeg || format.pixel_format() == PixelFormat::YUYV,
-        "the camera offers neither MJPEG nor YUYV pictures"
-    );
-    let mut stream = capture.into_stream()?;
-    let mut closed = None;
-    let mut switch = false;
+    let (sender, pictures) = std::sync::mpsc::sync_channel(1);
+    let path = device.to_owned();
+    std::thread::spawn(move || capture(&path, &sender));
+    let started = Instant::now();
+    let mut seen_any = false;
     // Looking for the QR code costs far more than showing the picture: do it
     // a few times a second, so the preview keeps its pace.
     let mut last_search: Option<Instant> = None;
     // The last code read, marked on the pictures for a moment.
     let mut seen: Option<(Sighting, Instant)> = None;
     while Instant::now() < deadline {
-        let found = stream.dequeue(|frame| {
+        if let Some(request) = rbw::unlock_ui::take_camera_request() {
+            return Ok(Watched::Switch(request));
+        }
+        let image = match pictures.recv_timeout(Duration::from_millis(16)) {
+            Ok(Ok(image)) => image,
+            Ok(Err(error)) => {
+                return Ok(Watched::Failed {
+                    error,
+                    pictures: seen_any,
+                })
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Ok(Watched::Failed {
+                    error: anyhow::anyhow!("the camera stopped"),
+                    pictures: seen_any,
+                })
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if let Some(preview) = preview.as_mut() {
+                    preview.tick()?;
+                }
+                if !seen_any && started.elapsed() > FIRST_PICTURE {
+                    return Ok(Watched::Failed {
+                        error: anyhow::anyhow!(
+                            "nothing within {} s",
+                            FIRST_PICTURE.as_secs()
+                        ),
+                        pictures: false,
+                    });
+                }
+                continue;
+            }
+        };
+        seen_any = true;
+        let mut url = None;
+        if preview.is_none()
+            || last_search.is_none_or(|at| at.elapsed() >= SEARCH_INTERVAL)
+        {
+            last_search = Some(Instant::now());
+            if let Some((read, sighting)) = find(&image) {
+                url = read;
+                seen = sighting.map(|sighting| (sighting, Instant::now()));
+            }
+        }
+        if let Some(preview) = preview.as_mut() {
+            let mark = seen
+                .as_ref()
+                .filter(|(_, at)| at.elapsed() < MARK_FOR)
+                .map(|(sighting, _)| sighting);
+            let picture = picture(&image, mark);
+            preview.show(&picture)?;
+            // The code that was found stays marked a moment, as on a
+            // phone, before the preview gives way.
+            let hold = Instant::now() + MARK_FOUND_FOR;
+            while url.is_some() && Instant::now() < hold {
+                std::thread::sleep(Duration::from_millis(16));
+                preview.show(&picture)?;
+            }
+        }
+        if let Some(url) = url {
+            return Ok(Watched::Found(url));
+        }
+    }
+    anyhow::bail!("no FIDO QR code came into view of {device}")
+}
+
+/// Send the camera's pictures, as grey images, until nobody takes them.
+/// One waits at most: a slow reader gets the newest, not a backlog.
+fn capture(
+    device: &str,
+    pictures: &std::sync::mpsc::SyncSender<anyhow::Result<GrayImage>>,
+) {
+    use linuxvideo::format::{PixFormat, PixelFormat};
+    let opened = (|| {
+        let camera = linuxvideo::Device::open(Path::new(device))
+            .with_context(|| format!("could not open the camera {device}"))?;
+        let capture = camera
+            .video_capture(PixFormat::new(1280, 720, PixelFormat::MJPG))
+            .with_context(|| {
+                format!("could not set up the camera {device}")
+            })?;
+        let format = capture.format();
+        let (width, height) = (format.width(), format.height());
+        let mjpeg = format.pixel_format() == PixelFormat::MJPG;
+        anyhow::ensure!(
+            mjpeg || format.pixel_format() == PixelFormat::YUYV,
+            "the camera offers neither MJPEG nor YUYV pictures"
+        );
+        Ok((capture.into_stream()?, width, height, mjpeg))
+    })();
+    let (mut stream, width, height, mjpeg) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            let _ = pictures.send(Err(error));
+            return;
+        }
+    };
+    let mut gone = false;
+    while !gone {
+        let taken = stream.dequeue(|frame| {
             let image = if mjpeg {
                 // Cameras drop frames while they start up.
                 image::load_from_memory_with_format(&frame, ImageFormat::Jpeg)
@@ -759,63 +963,25 @@ fn watch(
                     frame.iter().step_by(2).copied().collect(),
                 )
             };
-            let Some(image) = image else {
-                return Ok(None);
-            };
-            let mut url = None;
-            if preview.is_none()
-                || last_search
-                    .is_none_or(|at| at.elapsed() >= SEARCH_INTERVAL)
-            {
-                last_search = Some(Instant::now());
-                if let Some((read, sighting)) = find(&image) {
-                    url = read;
-                    seen =
-                        sighting.map(|sighting| (sighting, Instant::now()));
-                }
+            if let Some(image) = image {
+                gone = matches!(
+                    pictures.try_send(Ok(image)),
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_))
+                );
             }
-            if let Some(preview) = preview.as_mut() {
-                let mark = seen
-                    .as_ref()
-                    .filter(|(_, at)| at.elapsed() < MARK_FOR)
-                    .map(|(sighting, _)| sighting);
-                let picture = picture(&image, mark);
-                let mut shown = preview.show(&picture);
-                // The code that was found stays marked a moment, as on a
-                // phone, before the preview gives way.
-                let hold = Instant::now() + MARK_FOUND_FOR;
-                while url.is_some() && shown.is_ok() && Instant::now() < hold
-                {
-                    std::thread::sleep(Duration::from_millis(16));
-                    shown = preview.show(&picture);
-                }
-                if let Err(error) = shown {
-                    closed = Some(error);
-                    return Ok(None);
-                }
-            }
-            if url.is_none() && rbw::unlock_ui::take_camera_switch() {
-                switch = true;
-            }
-            Ok(url)
-        })?;
-        if let Some(error) = closed.take() {
-            return Err(error);
-        }
-        if let Some(url) = found {
-            return Ok(Watched::Found(url));
-        }
-        if switch {
-            return Ok(Watched::Switch);
+            Ok(())
+        });
+        if let Err(error) = taken {
+            let _ = pictures.send(Err(error.into()));
+            return;
         }
     }
-    anyhow::bail!("no FIDO QR code came into view of {device}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        decode_picture, find, next_camera, picture, PASSKEY_GREEN, PREFIX,
+        decode_picture, fall_back, find, picture, PASSKEY_GREEN, PREFIX,
     };
     use image::{GrayImage, ImageFormat, Luma};
 
@@ -877,25 +1043,14 @@ mod tests {
     }
 
     #[test]
-    fn the_next_camera_goes_round() {
-        let cameras = [
-            ("/dev/video0".to_owned(), "Front".to_owned()),
-            ("/dev/video2".to_owned(), "Desk".to_owned()),
-        ];
-        assert_eq!(
-            next_camera(&cameras, "/dev/video0").as_deref(),
-            Some("/dev/video2")
-        );
-        assert_eq!(
-            next_camera(&cameras, "/dev/video2").as_deref(),
-            Some("/dev/video0")
-        );
-        // Not in the list (a path given by hand): the first one.
-        assert_eq!(
-            next_camera(&cameras, "/dev/video9").as_deref(),
-            Some("/dev/video0")
-        );
-        assert_eq!(next_camera(&[], "/dev/video0"), None);
+    fn a_failed_camera_falls_back() {
+        // Back to the one that gave pictures.
+        assert_eq!(fall_back(Some(0), &[2], 2, 3), Some(0));
+        // None worked yet: the first one not tried.
+        assert_eq!(fall_back(None, &[0], 0, 3), Some(1));
+        assert_eq!(fall_back(None, &[0, 1], 1, 3), Some(2));
+        // All failed.
+        assert_eq!(fall_back(None, &[0, 1, 2], 2, 3), None);
     }
 
     #[test]
