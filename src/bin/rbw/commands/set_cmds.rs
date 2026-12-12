@@ -1,5 +1,27 @@
 use super::*;
 
+// The item with rbw's settings (`rbw edit --setting`) changed: a value is
+// written as a boolean field (replacing any field of that name), `None`
+// removes the field.
+pub fn with_settings(
+    editable: &mut EditableCipher,
+    settings: &[(&str, Option<bool>)],
+) {
+    for (field, value) in settings {
+        editable.fields.retain(|existing| {
+            existing.name.as_deref().map(str::trim) != Some(*field)
+        });
+        if let Some(value) = value {
+            editable.fields.push(EditableCustomField {
+                name: Some((*field).to_owned()),
+                value: Some(value.to_string()),
+                ty: Some("boolean".to_owned()),
+                linked: None,
+            });
+        }
+    }
+}
+
 pub(super) fn edit_structured(
     needles: Vec<Needle>,
     username: Option<&str>,
@@ -11,6 +33,7 @@ pub(super) fn edit_structured(
     patch: bool,
     force_exact: bool,
     reprompt: Option<bool>,
+    settings: &[(&str, Option<bool>)],
 ) -> anyhow::Result<()> {
     unlock(None, None)?;
     crate::actions::sync()?;
@@ -43,7 +66,8 @@ pub(super) fn edit_structured(
     .with_context(|| format!("couldn't find entry for '{desc}'"))?;
 
     let editable = decrypted_to_editable(&decrypted);
-    let json = json || patch;
+    // `--setting` changes the item without an editor, like a patch.
+    let json = json || patch || !settings.is_empty();
 
     let serialized = if json {
         serde_json::to_string_pretty(&editable)?
@@ -78,8 +102,12 @@ pub(super) fn edit_structured(
         serialized.clone()
     };
 
-    let interactive = !patch && std::io::stdin().is_terminal();
-    let contents = if patch {
+    let interactive =
+        !patch && settings.is_empty() && std::io::stdin().is_terminal();
+    let contents = if !settings.is_empty() {
+        with_settings(&mut editable, settings);
+        serde_json::to_string_pretty(&editable)?
+    } else if patch {
         let patch = std::io::read_to_string(std::io::stdin())
             .map_err(|e| anyhow::anyhow!("failed to read stdin: {e}"))?;
         apply_editable_patch(&editable, &patch)?

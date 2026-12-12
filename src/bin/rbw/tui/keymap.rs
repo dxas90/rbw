@@ -233,6 +233,8 @@ pub enum TuiAction {
     FollowPassword,
     // List the selected login's passkeys, to delete one.
     ShowPasskeys,
+    // rbw's settings of the selected item (special custom fields).
+    ItemSettings,
     // The Sends view.
     OpenSends,
     OpenAccounts,
@@ -275,6 +277,8 @@ pub enum TuiAction {
     PasskeyMoveDown,
     PasskeyMoveUp,
     PasskeyDelete,
+    // In the item settings: switch the highlighted one.
+    ItemSettingToggle,
     SendClose,
     SendMoveDown,
     SendMoveUp,
@@ -318,6 +322,7 @@ impl TuiAction {
         Self::EditCollections,
         Self::FollowPassword,
         Self::ShowPasskeys,
+        Self::ItemSettings,
         Self::OpenSends,
         Self::OpenAccounts,
         Self::OpenSettings,
@@ -348,6 +353,7 @@ impl TuiAction {
         Self::PasskeyMoveDown,
         Self::PasskeyMoveUp,
         Self::PasskeyDelete,
+        Self::ItemSettingToggle,
         Self::SendClose,
         Self::SendMoveDown,
         Self::SendMoveUp,
@@ -394,6 +400,15 @@ impl TuiAction {
         Self::PasskeyDelete,
     ];
 
+    // The actions `App::handle_item_settings` understands (see `ACCOUNT`):
+    // the passkey list's moves and close, and the toggle.
+    pub const ITEM_SETTING: &'static [Self] = &[
+        Self::PasskeyClose,
+        Self::PasskeyMoveDown,
+        Self::PasskeyMoveUp,
+        Self::ItemSettingToggle,
+    ];
+
     // The actions `App::handle_sends` understands (see `ACCOUNT`).
     pub const SEND: &'static [Self] = &[
         Self::SendClose,
@@ -437,6 +452,7 @@ impl TuiAction {
             Self::EditCollections => "editCollections",
             Self::FollowPassword => "followPassword",
             Self::ShowPasskeys => "showPasskeys",
+            Self::ItemSettings => "itemSettings",
             Self::OpenSends => "openSends",
             Self::OpenAccounts => "openAccounts",
             Self::OpenSettings => "openSettings",
@@ -469,6 +485,7 @@ impl TuiAction {
             Self::PasskeyMoveDown => "passkeyMoveDown",
             Self::PasskeyMoveUp => "passkeyMoveUp",
             Self::PasskeyDelete => "passkeyDelete",
+            Self::ItemSettingToggle => "itemSettingToggle",
             Self::SendClose => "sendClose",
             Self::SendMoveDown => "sendMoveDown",
             Self::SendMoveUp => "sendMoveUp",
@@ -509,6 +526,8 @@ impl TuiAction {
             Self::EditCollections => &["C"],
             Self::FollowPassword => &["F"],
             Self::ShowPasskeys => &["P"],
+            Self::ItemSettings => &["O"],
+            Self::ItemSettingToggle => &["space", "enter"],
             Self::OpenSends => &["W"],
             Self::RestoreEntry => &["R"],
             Self::CycleTrashFilter => &["T"],
@@ -835,6 +854,7 @@ mod test {
             ('C', TuiAction::EditCollections),
             ('F', TuiAction::FollowPassword),
             ('P', TuiAction::ShowPasskeys),
+            ('O', TuiAction::ItemSettings),
             ('W', TuiAction::OpenSends),
             ('R', TuiAction::RestoreEntry),
             ('T', TuiAction::CycleTrashFilter),

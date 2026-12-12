@@ -22,7 +22,7 @@ use super::keymap::{Keymap, TuiAction};
 mod extras;
 #[cfg(test)]
 pub use extras::PasskeyRow;
-pub use extras::{send_row, PasskeyView, SendsView};
+pub use extras::{send_row, ItemSettingsView, PasskeyView, SendsView};
 
 // What the event loop should do after a keypress. Everything except spawning
 // an external editor is handled inline (agent round-trips are synchronous and
@@ -71,6 +71,8 @@ pub enum Mode {
     Attachments(AttachmentView),
     // The selected login's passkeys, with delete (after a `y`).
     Passkeys(PasskeyView),
+    // rbw's settings of the selected item, toggled in place.
+    ItemSettings(ItemSettingsView),
     // The Sends view: list, create, edit, copy link, delete.
     Sends(SendsView),
     Accounts(AccountsView),
@@ -3356,6 +3358,10 @@ impl App {
                 self.handle_passkeys(key);
                 Action::None
             }
+            Mode::ItemSettings(_) => {
+                self.handle_item_settings(key);
+                Action::None
+            }
             Mode::Sends(_) => {
                 self.handle_sends(key);
                 Action::None
@@ -3535,6 +3541,7 @@ impl App {
             Some(TuiAction::EditCollections) => self.start_collections(),
             Some(TuiAction::FollowPassword) => self.start_follow(),
             Some(TuiAction::ShowPasskeys) => self.open_passkeys(),
+            Some(TuiAction::ItemSettings) => self.open_item_settings(),
             Some(TuiAction::OpenSends) => self.open_sends(),
             Some(TuiAction::RestoreEntry) => self.restore_entry(),
             Some(TuiAction::CycleTrashFilter) => self.cycle_trash_filter(),

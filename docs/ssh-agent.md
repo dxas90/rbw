@@ -21,8 +21,33 @@ name as the comment.
 By default the agent offers every SSH key item of the primary account. Every
 key it offers is a separate authentication attempt, and `sshd` stops after
 `MaxAuthTries` (6 by default) with `Too many authentication failures`, so a
-vault with many keys may never get to the right one. The `sshAgent` section of
-the config picks the keys this machine serves:
+vault with many keys may never get to the right one.
+
+### Per key, in the vault
+
+Mark keys with the [special custom field](special-custom-fields.md)
+`dev.pschmitt.rbw.sshAgent.present`. It needs no config, syncs with the item
+and applies on every machine:
+
+- `true`: the agent always offers the key.
+- `false`: it never offers the key, whatever the config below selects.
+- no field: once any SSH key of the account says `true`, only those are
+  offered; with none, the config below decides (or every key is offered).
+
+```sh
+rbw edit github --setting sshAgent.present=on      # offer it (and so only the marked keys)
+rbw edit old-key --setting sshAgent.present=off    # never offer it
+rbw edit github --setting sshAgent.present=default # remove the field
+```
+
+In Bitwarden's web vault, add a boolean custom field with that name. The TUI's
+item settings (`O`) toggle it too. `features.sshAgentPresentField: false` in
+the config makes rbw ignore the field.
+
+### Per machine, in the config
+
+The `sshAgent` section of the config picks the keys this machine serves,
+for the keys whose `dev.pschmitt.rbw.sshAgent.present` does not decide:
 
 ```yaml
 sshAgent:
@@ -35,11 +60,12 @@ sshAgent:
   character), or item ids. Matching ignores case.
 * `folders`: folder names, with the same wildcards; `SSH/*` covers every
   folder below `SSH`.
-* `field`: a custom field name. A key whose first field of that name is
-  explicitly true (`true`, `yes`, `1` or `on`; a Bitwarden boolean field
-  that is checked) is served; any other value, no such field or a field
-  that fails to decrypt leaves the key out. This lets you toggle keys from
-  the web vault, for every machine that sets the same `field`.
+* `field` (deprecated; use `dev.pschmitt.rbw.sshAgent.present`): a custom
+  field name. A key whose first field of that name is explicitly true
+  (`true`, `yes`, `1` or `on`; a Bitwarden boolean field that is checked) is
+  served; any other value, no such field or a field that fails to decrypt
+  leaves the key out. It still works, and `rbw config set sshAgent.field`
+  says it is deprecated.
 
 A key is served when any of them selects it; with none set, every key is
 served. The same rules apply to signing, so a key the agent doesn't list

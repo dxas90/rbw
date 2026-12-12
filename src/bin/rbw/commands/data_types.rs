@@ -411,6 +411,7 @@ pub const CONFIG_KEYS: &[&str] = &[
     "hide.archived",
     "hide.trashed",
     "features.passkeySkipPasswordField",
+    "features.sshAgentPresentField",
     "features.follows",
     "features.links",
     "features.keyguardCompat.enabled",

@@ -2916,6 +2916,21 @@
   "someNotChecked": {
     "message": "Some passwords could not be checked"
   },
+  "sshAgentPresent": {
+    "message": "Offered by rbw's SSH agent"
+  },
+  "sshAgentPresentAlways": {
+    "message": "Always"
+  },
+  "sshAgentPresentDefault": {
+    "message": "Default"
+  },
+  "sshAgentPresentHint": {
+    "message": "Always or never offer this key. Once any key is set to always, only those are offered. Kept on the item, so it syncs."
+  },
+  "sshAgentPresentNever": {
+    "message": "Never"
+  },
   "sshKey": {
     "message": "SSH key"
   },

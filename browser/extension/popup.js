@@ -619,11 +619,17 @@ let passkeyAssumeVerified = false;
 // they sync with the item and can be set in Bitwarden's web vault too. See `item_settings.rs`.
 const ITEM_SKIP_PASSWORD = "dev.pschmitt.rbw.passkey.skipPassword";
 // `features.*` in rbw's config: a field it does not honour is a plain custom field (no switch, not hidden).
-const defaultFeatures = { passkeySkipPasswordField: true, follows: true, links: true, keyguardCompat: { enabled: true, links: true } };
+const defaultFeatures = { passkeySkipPasswordField: true, sshAgentPresentField: true, follows: true, links: true, keyguardCompat: { enabled: true, links: true } };
 let rbwFeatures = { ...defaultFeatures };
-const ITEM_SETTINGS = { [ITEM_SKIP_PASSWORD]: "passkeySkipPasswordField" };
+const ITEM_SSH_PRESENT = "dev.pschmitt.rbw.sshAgent.present";
+const ITEM_SETTINGS = { [ITEM_SKIP_PASSWORD]: "passkeySkipPasswordField", [ITEM_SSH_PRESENT]: "sshAgentPresentField" };
+// A tri-state setting: "true", "false", or "" (no field).
+function itemSettingValue(fields, name) {
+  const value = (fields || []).find(field => field?.name?.trim() === name)?.value?.trim();
+  return value === "true" || value === "false" ? value : "";
+}
 function isItemSetting(field) { const feature = ITEM_SETTINGS[field?.name?.trim()]; return !!feature && rbwFeatures[feature] !== false; }
-function itemSettingOn(fields, name) { return (fields || []).some(field => field?.name?.trim() === name && String(field.value ?? "").trim().toLowerCase() === "true"); }
+function itemSettingOn(fields, name) { return (fields || []).some(field => field?.name?.trim() === name && String(field.value ?? "").trim() === "true"); }
 // The account has an enrolled fingerprint: a scan can verify a passkey too.
 let passkeyFingerprint = false;
 async function refresh(knownStatus = null, skipList = false) {
@@ -1618,6 +1624,8 @@ function editItem(fresh = false, draft = null, defaults = null) {
   $("custom-fields").replaceChildren(); for (const field of cipher.fields || []) if (!isItemSetting(field)) addCustom(field);
   $("edit-passkey-skip-password").checked = itemSettingOn(cipher.fields, ITEM_SKIP_PASSWORD);
   $("edit-passkey-skip-password").closest(".switch-row").hidden = rbwFeatures.passkeySkipPasswordField === false;
+  $("edit-ssh-present").value = itemSettingValue(cipher.fields, ITEM_SSH_PRESENT);
+  showSshPresent();
   // Autofill exclusion is a browser preference keyed by item ID, so new items get it after saving.
   $("edit-no-autofill").checked = !!currentItem && (draft ? draft.noAutofill : Array.isArray(preference.autofillExcludedItems) && preference.autofillExcludedItems.includes(currentItem));
   $("edit-no-autofill").disabled = !currentItem;
@@ -1674,6 +1682,7 @@ function editorCipher() {
     return { name, value: type === "boolean" ? String(card.querySelector(".custom-bool-input")?.checked === true) : card.querySelector(".custom-value-input")?.value || "", type };
   });
   if (rbwFeatures.passkeySkipPasswordField !== false && $("edit-passkey-skip-password").checked) fields.push({ name: ITEM_SKIP_PASSWORD, value: "true", type: "boolean" });
+  if (rbwFeatures.sshAgentPresentField !== false && type === "ssh_key" && $("edit-ssh-present").value) fields.push({ name: ITEM_SSH_PRESENT, value: $("edit-ssh-present").value, type: "boolean" });
   return { name: $("edit-name").value, folder: editFolder(), notes: $("edit-notes").value || null, data, fields, ...($("edit-reprompt").checked ? { reprompt: true } : {}) };
 }
 function editorDraft() { return { account: $("edit-account-row").hidden ? null : $("edit-account").value, item: currentItem, revision: editRevision, cipher: editorCipher(), removePasskeys: [...removedPasskeys], noAutofill: $("edit-no-autofill").checked }; }
@@ -2102,7 +2111,9 @@ $("header-save-edit").onclick = () => $("edit-form").requestSubmit();
 $("header-cancel-send").onclick = () => attempt(loadSends);
 $("header-save-send").onclick = () => $("send-form").requestSubmit();
 
-$("edit-type").onchange = () => renderEditFields();
+// The SSH agent setting only means something on an SSH key.
+function showSshPresent() { $("edit-ssh-present-row").hidden = rbwFeatures.sshAgentPresentField === false || $("edit-type").value !== "ssh_key"; }
+$("edit-type").onchange = () => { renderEditFields(); showSshPresent(); };
 $("add-custom").onclick = () => addCustom();
 async function navigateBack() { if (currentPage === "detail" && detailFrom === "health") { show("health"); document.querySelector("main").scrollTop = healthScroll; } else if (currentPage === "editor") await leaveEditor(() => currentItem ? openDetail(currentItem) : refresh()); else if (currentPage === "send-editor") await loadSends(); else if (currentPage === "settings" && vaultListed) show("vault"); else await refresh(); }
 for (const el of document.querySelectorAll("#title-dropdown button")) el.onclick = () => attempt(async () => {

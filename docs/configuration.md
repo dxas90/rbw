@@ -40,9 +40,12 @@ The main sections are:
   `showHistory` (`H`, password history), `moveToFolder` (`m`), `restore`
   (`R`, bring back a trashed item), `cycleTrashFilter` (`T`),
   `editCollections` (`C`), `followPassword` (`F`, follow another login's
-  password), `showPasskeys` (`P`) and `openSends` (`W`). The
+  password), `showPasskeys` (`P`), `itemSettings` (`O`, the item's
+  [settings](special-custom-fields.md)) and `openSends` (`W`). The
   passkey list and the Sends view have their own actions, active only there:
-  `passkeyClose`, `passkeyMoveDown`, `passkeyMoveUp`, `passkeyDelete`,
+  `passkeyClose`, `passkeyMoveDown`, `passkeyMoveUp` (also close and move
+  in the item settings), `passkeyDelete`, `itemSettingToggle` (`space`,
+  `enter`),
   `sendClose`, `sendMoveDown`, `sendMoveUp`, `sendNew`, `sendNewFile`,
   `sendEdit`, `sendCopyLink` and `sendDelete`.
 * `hide`: `archived` and `trashed` control default list/search visibility.
@@ -132,6 +135,7 @@ block is only needed to turn something off.
 ```yaml
 features:
   passkeySkipPasswordField: true
+  sshAgentPresentField: true
   follows: true
   links: true
   keyguardCompat:
@@ -142,6 +146,7 @@ features:
 | Key | Default | Off means |
 | --- | --- | --- |
 | `passkeySkipPasswordField` | `true` | `dev.pschmitt.rbw.passkey.skipPassword` on an item is ignored: its passkeys ask for the master password like any other (unless `browser.passkeyAssumeVerified` or `passkeyRemoteSkipPassword` say otherwise). The extension's editor drops the switch. |
+| `sshAgentPresentField` | `true` | `dev.pschmitt.rbw.sshAgent.present` on SSH keys is ignored: the `sshAgent` config alone decides which keys the agent offers. |
 | `follows` | `true` | `dev.pschmitt.rbw.follows` (and the old `rbw.follows`) is ignored: no password is copied to followers, `rbw follows` lists none, `rbw follows set` refuses. |
 | `links` | `true` | Item links are ignored and not written: rbw's `dev.pschmitt.rbw.link.N`, and Keyguard's `keyguard.link.N` too. |
 | `keyguardCompat.enabled` | `true` | None of Keyguard's fields is honoured or written, whatever the other `keyguardCompat` keys say. |

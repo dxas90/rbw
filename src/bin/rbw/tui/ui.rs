@@ -25,8 +25,9 @@ use crate::commands::{
 
 use super::app::send_row;
 use super::app::{
-    AccountsView, App, AttachmentView, EditForm, Level, Mode, PasskeyView,
-    PickerView, Prompt, SendsView, SettingValue, SettingsView,
+    AccountsView, App, AttachmentView, EditForm, ItemSettingsView, Level,
+    Mode, PasskeyView, PickerView, Prompt, SendsView, SettingValue,
+    SettingsView,
 };
 use super::keymap::TuiAction;
 
@@ -166,6 +167,7 @@ pub fn render(f: &mut Frame, app: &App) {
         Mode::ConfirmDelete => render_confirm(f, app, main),
         Mode::Attachments(view) => render_attachments(f, view, main),
         Mode::Passkeys(view) => render_passkeys(f, view, main),
+        Mode::ItemSettings(view) => render_item_settings(f, view, main),
         Mode::Sends(view) => render_sends(f, view, main),
         Mode::Accounts(view) => render_accounts(f, view, main),
         Mode::ConfirmClearCredentialSource(name) => {
@@ -1084,6 +1086,13 @@ fn status_hint(app: &App) -> String {
         Mode::Passkeys(view) if view.confirm => {
             "y delete the passkey · any other key cancels".to_string()
         }
+        Mode::ItemSettings(_) => format!(
+            "{} switch · {}/{} select · {} close",
+            km.primary_chord(TuiAction::ItemSettingToggle),
+            km.primary_chord(TuiAction::PasskeyMoveUp),
+            km.primary_chord(TuiAction::PasskeyMoveDown),
+            km.primary_chord(TuiAction::PasskeyClose),
+        ),
         Mode::Passkeys(_) => format!(
             "{} delete · {}/{} select · {} close",
             km.primary_chord(TuiAction::PasskeyDelete),
@@ -1812,6 +1821,26 @@ fn cursor_line(selected: bool, text: String) -> Line<'static> {
     ])
 }
 
+fn render_item_settings(f: &mut Frame, view: &ItemSettingsView, area: Rect) {
+    let rect = list_rect(area, view.items.len(), 60);
+    f.render_widget(Clear, rect);
+    let b = list_block(" item settings ", ACCENT);
+    let inner = b.inner(rect);
+    f.render_widget(b, rect);
+    let mut lines: Vec<Line> = view
+        .items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| cursor_line(i == view.selected, item.line()))
+        .collect();
+    lines.push(Line::raw(""));
+    lines.push(Line::from(Span::styled(
+        "space switch · ↑/↓ select · esc close",
+        Style::default().fg(DIM),
+    )));
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 fn render_passkeys(f: &mut Frame, view: &PasskeyView, area: Rect) {
     let rect = list_rect(area, view.items.len(), 80);
     f.render_widget(Clear, rect);
@@ -2058,6 +2087,10 @@ fn render_help(f: &mut Frame, app: &App, area: Rect) {
         (
             dc(TuiAction::ShowPasskeys),
             "list the login's passkeys; delete one with a y",
+        ),
+        (
+            dc(TuiAction::ItemSettings),
+            "rbw's settings of the item (special custom fields)",
         ),
         (
             dc(TuiAction::OpenSends),

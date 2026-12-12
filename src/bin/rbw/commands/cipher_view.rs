@@ -852,11 +852,50 @@ impl DecryptedCipher {
             }
         }
 
+        // rbw's settings for the item (special custom fields), by what
+        // they do; the fields themselves are not listed below.
+        let features = crate::item_settings::features();
+        let setting = |field: &DecryptedField| {
+            field.name.as_deref().and_then(|name| {
+                crate::item_settings::setting_of(&features, name)
+            })
+        };
+        let settings: Vec<String> = self
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let known = setting(field)?;
+                let value = field.value.as_deref().unwrap_or("");
+                let state = if known.tri_state {
+                    match rbw::config::SshAgentConfig::present_value(value) {
+                        Some(true) => "on",
+                        Some(false) => "off",
+                        None => "default",
+                    }
+                } else if crate::item_settings::on(
+                    [(field.name.as_deref(), Some(value))],
+                    known.field,
+                ) {
+                    "on"
+                } else {
+                    "off"
+                };
+                Some(format!("{} {state}", lbl(known.label)))
+            })
+            .collect();
+        if !settings.is_empty() {
+            println!("\n{}", section("SETTINGS"));
+            for line in settings {
+                println!("{line}");
+            }
+        }
+
         // Custom fields
         let fields: Vec<&DecryptedField> = self
             .fields
             .iter()
             .filter(|field| relations.is_none() || !is_relation_field(field))
+            .filter(|field| setting(field).is_none())
             .collect();
         if !fields.is_empty() {
             println!("\n{}", section("FIELDS"));

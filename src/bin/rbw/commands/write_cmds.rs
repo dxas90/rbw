@@ -399,7 +399,15 @@ pub fn edit(
     reprompt: Option<bool>,
     from_file: Option<&std::path::Path>,
     from_file_passphrase: Option<&str>,
+    settings: &[String],
 ) -> anyhow::Result<()> {
+    let settings = settings
+        .iter()
+        .map(|setting| {
+            crate::item_settings::parse_setting(setting)
+                .map(|(setting, value)| (setting.field, value))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     if let Some(path) = from_file {
         return edit_from_file(
             path,
@@ -423,6 +431,7 @@ pub fn edit(
         patch,
         force_exact,
         reprompt,
+        &settings,
     )
 }
 

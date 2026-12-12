@@ -25,11 +25,15 @@ what a newer one wrote.
 
 ## Settings
 
-A setting is on when the field's value is `true`. A boolean field works, and
-so does a text or hidden one. Any other value, or no field, means off.
+A setting is on when the field's value is exactly `true` (a checked boolean
+field, or a text or hidden field holding `true`). Nothing else counts: `True`,
+`yes`, `1` or `on` mean off. A tri-state setting also has an explicit `false`,
+which means something else than no field; any other value counts as no
+field.
 
 | Field | Switch | What it does |
 | --- | --- | --- |
+| `dev.pschmitt.rbw.sshAgent.present` (tri-state) | `features.sshAgentPresentField` | On an SSH key: `true` makes rbw's SSH agent always offer it, `false` never. Without the field, once any key of the account says `true`, only those are offered; else `sshAgent` in the config decides. See [SSH agent](ssh-agent.md#choosing-which-keys-are-served). |
 | `dev.pschmitt.rbw.passkey.skipPassword` | `features.passkeySkipPasswordField` | Use the item's passkeys, and create new ones in it, without the master password, also when the site requires user verification. Covers the browser extension and `rbw passkey remote`. It is `browser.passkeyAssumeVerified` and `passkeyRemoteSkipPassword` for this item alone. See [Passkeys](passkeys.md#per-item-settings). |
 
 ## Relations
@@ -82,12 +86,20 @@ plus a `<name>.v1.sha256` checksum.
 - **Browser extension:** settings are switches in the item's *Advanced*
   section of the editor, relations are in its *Related items* section.
   Neither shows up in the list of custom fields.
-- **Command line:** `rbw edit --field NAME ITEM` reads the value from stdin:
+- **TUI:** `O` on an item opens its settings, with a checkbox each; space
+  toggles (a tri-state setting cycles on, off, default).
+- **Command line:** `rbw edit --setting` takes the short name, without the
+  `dev.pschmitt.rbw.` prefix, and `on`, `off` or `default` (which removes the
+  field; `off` does too for a setting that is only on or off). It saves
+  without an editor, can be repeated, and completes in bash, zsh and fish:
 
   ```shell
-  echo true | rbw edit --field dev.pschmitt.rbw.passkey.skipPassword Kanidm
+  rbw edit Kanidm --setting passkey.skipPassword=on
+  rbw edit github --setting sshAgent.present=on
   rbw follows set 'SSO portal' --leader 'Example (work)'
   ```
+
+  `rbw show` lists an item's settings in a section of their own.
 
 - **Bitwarden's web vault or another client:** add a custom field with that
   name (a boolean field for a setting, a text field for a relation).

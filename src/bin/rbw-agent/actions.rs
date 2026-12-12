@@ -2880,19 +2880,125 @@ pub async fn subscribe_to_notifications(
     Ok(())
 }
 
-// Whether the ssh agent may serve `entry` under `selector` (the config's
-// `sshAgent`). `name` is the item's decrypted name, when it decrypted. The
-// folder name and custom fields are decrypted only when a selector needs
-// them, and a value that fails to decrypt selects nothing: an error never
-// widens the set of served keys.
+// The decrypted value of the first custom field of `entry` named `wanted`:
+// `None` without such a field, `Some(None)` when it has no value or the
+// value fails to decrypt.
+async fn first_field_value(
+    state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+    environment: &rbw::protocol::Environment,
+    entry: &rbw::db::Entry,
+    wanted: &str,
+    account: &rbw::config::Account,
+) -> Option<Option<String>> {
+    for field in &entry.fields {
+        let Some(field_name) = &field.name else {
+            continue;
+        };
+        let Ok(field_name) = decrypt_cipher(
+            state.clone(),
+            environment,
+            field_name,
+            entry.key.as_deref(),
+            entry.org_id.as_deref(),
+            None,
+            None,
+            account,
+        )
+        .await
+        else {
+            continue;
+        };
+        if field_name.trim() != wanted {
+            continue;
+        }
+        let Some(value) = &field.value else {
+            return Some(None);
+        };
+        return Some(
+            decrypt_cipher(
+                state.clone(),
+                environment,
+                value,
+                entry.key.as_deref(),
+                entry.org_id.as_deref(),
+                None,
+                None,
+                account,
+            )
+            .await
+            .ok(),
+        );
+    }
+    None
+}
+
+// What the SSH keys' `dev.pschmitt.rbw.sshAgent.present` fields say, by
+// item id, and whether any of them is `true` (then only those are served).
+// Empty when `features.sshAgentPresentField` is off.
+#[derive(Default)]
+struct SshKeyPresence {
+    present: std::collections::HashMap<String, bool>,
+    any: bool,
+}
+
+async fn ssh_key_presence(
+    state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+    environment: &rbw::protocol::Environment,
+    db: &rbw::db::Db,
+    account: &rbw::config::Account,
+    honoured: bool,
+) -> SshKeyPresence {
+    let mut presence = SshKeyPresence::default();
+    if !honoured {
+        return presence;
+    }
+    for entry in &db.entries {
+        if !matches!(entry.data, rbw::db::EntryData::SshKey { .. }) {
+            continue;
+        }
+        let value = first_field_value(
+            state.clone(),
+            environment,
+            entry,
+            rbw::config::SSH_AGENT_PRESENT_FIELD,
+            account,
+        )
+        .await;
+        if let Some(present) = value
+            .flatten()
+            .as_deref()
+            .and_then(rbw::config::SshAgentConfig::present_value)
+        {
+            presence.any |= present;
+            presence.present.insert(entry.id.clone(), present);
+        }
+    }
+    presence
+}
+
+// Whether the ssh agent may serve `entry`: its own
+// `dev.pschmitt.rbw.sshAgent.present` decides first (`presence`), then
+// `selector` (the config's `sshAgent`). `name` is the item's decrypted
+// name, when it decrypted. The folder name and custom fields are decrypted
+// only when a selector needs them, and a value that fails to decrypt
+// selects nothing: an error never widens the set of served keys.
 async fn ssh_key_selected(
     state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
     environment: &rbw::protocol::Environment,
     selector: &rbw::config::SshAgentConfig,
+    presence: &SshKeyPresence,
     entry: &rbw::db::Entry,
     name: Option<&str>,
     account: &rbw::config::Account,
 ) -> bool {
+    let present = presence.present.get(&entry.id).copied();
+    if present.is_some() || presence.any {
+        return rbw::config::SshAgentConfig::serves(
+            present,
+            presence.any,
+            || false,
+        );
+    }
     if selector.serves_all() || selector.key_selected(&entry.id, name) {
         return true;
     }
@@ -2921,46 +3027,12 @@ async fn ssh_key_selected(
         return false;
     };
     // The first custom field with that name decides.
-    for field in &entry.fields {
-        let Some(field_name) = &field.name else {
-            continue;
-        };
-        let Ok(field_name) = decrypt_cipher(
-            state.clone(),
-            environment,
-            field_name,
-            entry.key.as_deref(),
-            entry.org_id.as_deref(),
-            None,
-            None,
-            account,
-        )
+    first_field_value(state, environment, entry, wanted, account)
         .await
-        else {
-            continue;
-        };
-        if field_name != *wanted {
-            continue;
-        }
-        let Some(value) = &field.value else {
-            return false;
-        };
-        return decrypt_cipher(
-            state.clone(),
-            environment,
-            value,
-            entry.key.as_deref(),
-            entry.org_id.as_deref(),
-            None,
-            None,
-            account,
-        )
-        .await
-        .is_ok_and(|value| {
+        .flatten()
+        .is_some_and(|value| {
             rbw::config::SshAgentConfig::field_value_selects(&value)
-        });
-    }
-    false
+        })
 }
 
 // The item name of an SSH key entry, `None` when it fails to decrypt.
@@ -2996,13 +3068,22 @@ pub async fn get_ssh_public_keys(
         state.set_timeout();
         state.last_environment().clone()
     };
-    let selector = rbw::config::Config::load_async().await?.ssh_agent;
+    let config = rbw::config::Config::load_async().await?;
+    let selector = config.ssh_agent;
     // The ssh agent has no per-request account, so it operates on the
     // primary account.
     let account = resolve_account(None).await?;
     unlock_state(state.clone(), &environment, None, None, &account).await?;
 
     let db = load_db(&account).await?;
+    let presence = ssh_key_presence(
+        state.clone(),
+        &environment,
+        &db,
+        &account,
+        config.features.ssh_agent_present_field,
+    )
+    .await;
     let mut pubkeys = Vec::new();
 
     for entry in &db.entries {
@@ -3022,6 +3103,7 @@ pub async fn get_ssh_public_keys(
                 state.clone(),
                 &environment,
                 &selector,
+                &presence,
                 entry,
                 name.as_deref(),
                 &account,
@@ -3065,7 +3147,8 @@ pub async fn find_ssh_private_key(
         state.set_timeout();
         state.last_environment().clone()
     };
-    let selector = rbw::config::Config::load_async().await?.ssh_agent;
+    let config = rbw::config::Config::load_async().await?;
+    let selector = config.ssh_agent;
     // The ssh agent has no per-request account, so it operates on the
     // primary account.
     let account = resolve_account(None).await?;
@@ -3074,6 +3157,14 @@ pub async fn find_ssh_private_key(
     let request_bytes = request_public_key.to_bytes();
 
     let db = load_db(&account).await?;
+    let presence = ssh_key_presence(
+        state.clone(),
+        &environment,
+        &db,
+        &account,
+        config.features.ssh_agent_present_field,
+    )
+    .await;
 
     for entry in db.entries {
         if let rbw::db::EntryData::SshKey {
@@ -3117,6 +3208,7 @@ pub async fn find_ssh_private_key(
                     state.clone(),
                     &environment,
                     &selector,
+                    &presence,
                     &entry,
                     item_name.as_deref(),
                     &account,

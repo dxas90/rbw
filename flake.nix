@@ -407,6 +407,7 @@
               };
               features = {
                 passkeySkipPasswordField = true;
+                sshAgentPresentField = true;
                 follows = true;
                 links = true;
                 keyguardCompat = {
@@ -558,7 +559,8 @@
         {
           # Everything `cargo build --all-features` and `cargo test` need (the
           # GTK unlock UI, FIDO2, Python for the strict TLS test), plus the
-          # repo's lint tools.
+          # repo's lint tools and Node.js for the browser extension's lint
+          # and tests (`npm ci && npm run lint` in `browser/`).
           default = pkgs.mkShell {
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
@@ -578,6 +580,7 @@
               pkgs.nixfmt
               pkgs.statix
               pkgs.deadnix
+              pkgs.nodejs
             ];
           };
           gtk = pkgs.mkShell {

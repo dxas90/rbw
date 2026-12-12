@@ -437,6 +437,8 @@ pub struct SshAgentConfig {
     /// A custom field name; a key whose field of that name is explicitly
     /// true (`true`, `yes`, `1`, `on`) is served. Any other value, a
     /// missing field or one that fails to decrypt leaves the key out.
+    /// Deprecated: the item field [`SSH_AGENT_PRESENT_FIELD`] does this
+    /// without config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
 }
@@ -479,7 +481,37 @@ impl SshAgentConfig {
             "true" | "yes" | "1" | "on"
         )
     }
+
+    /// A value of the item setting [`SSH_AGENT_PRESENT_FIELD`]: exactly
+    /// `true` serves, exactly `false` never serves, anything else counts as
+    /// if the field were not there.
+    pub fn present_value(value: &str) -> Option<bool> {
+        match value.trim() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Whether a key is served, from its [`SSH_AGENT_PRESENT_FIELD`]
+    /// (`present`), whether any key of the account has it `true`
+    /// (`any_present`), and the config's selectors (`selected`, only asked
+    /// when they decide). `false` always hides the key and `true` always
+    /// serves it; without the field, a key is served only when no key says
+    /// `true` and the selectors pick it.
+    pub fn serves(
+        present: Option<bool>,
+        any_present: bool,
+        selected: impl FnOnce() -> bool,
+    ) -> bool {
+        present.unwrap_or_else(|| !any_present && selected())
+    }
 }
+
+/// The item setting that decides whether the ssh agent offers an SSH key:
+/// `true` always, `false` never; once any key says `true`, only those are
+/// offered (`docs/special-custom-fields.md`).
+pub const SSH_AGENT_PRESENT_FIELD: &str = "dev.pschmitt.rbw.sshAgent.present";
 
 /// Case-insensitive wildcard match: `*` matches any run of characters
 /// (`/` included, so `SSH/*` covers nested folders), `?` any single one.
@@ -1300,6 +1332,9 @@ pub struct FeaturesConfig {
     /// Honour `dev.pschmitt.rbw.passkey.skipPassword` on items.
     #[serde(default = "default_feature")]
     pub passkey_skip_password_field: bool,
+    /// Honour `dev.pschmitt.rbw.sshAgent.present` on SSH keys.
+    #[serde(default = "default_feature")]
+    pub ssh_agent_present_field: bool,
     /// Honour `dev.pschmitt.rbw.follows` (and the old `rbw.follows`): copy
     /// a leader's new password to the entries that follow it.
     #[serde(default = "default_feature")]
@@ -1342,6 +1377,7 @@ impl Default for FeaturesConfig {
     fn default() -> Self {
         Self {
             passkey_skip_password_field: true,
+            ssh_agent_present_field: true,
             follows: true,
             links: true,
             keyguard_compat: KeyguardCompatConfig::default(),
@@ -2531,6 +2567,25 @@ mod test {
         assert!(!field_only.serves_all());
         assert!(!field_only.key_selected("x", Some("github")));
         assert!(!field_only.folder_selected(Some("SSH")));
+    }
+
+    #[test]
+    fn ssh_agent_present_field_decides_first() {
+        use super::SshAgentConfig;
+        let never = || panic!("the selectors don't decide here");
+        assert!(SshAgentConfig::serves(Some(true), true, never));
+        assert!(!SshAgentConfig::serves(Some(false), false, never));
+        // Without the field: an allowlist once any key says true...
+        assert!(!SshAgentConfig::serves(None, true, never));
+        // ...else the config's selectors.
+        assert!(SshAgentConfig::serves(None, false, || true));
+        assert!(!SshAgentConfig::serves(None, false, || false));
+        assert_eq!(SshAgentConfig::present_value("false"), Some(false));
+        assert_eq!(SshAgentConfig::present_value(" true "), Some(true));
+        // Only `true` and `false`: no other spelling counts.
+        for loose in ["True", "yes", "1", "on", "off", "0", "maybe"] {
+            assert_eq!(SshAgentConfig::present_value(loose), None);
+        }
     }
 
     #[test]

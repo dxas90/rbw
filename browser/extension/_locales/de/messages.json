@@ -2916,6 +2916,21 @@
   "someNotChecked": {
     "message": "Einige Passwörter ließen sich nicht prüfen"
   },
+  "sshAgentPresent": {
+    "message": "Vom SSH-Agenten von rbw angeboten"
+  },
+  "sshAgentPresentAlways": {
+    "message": "Immer"
+  },
+  "sshAgentPresentDefault": {
+    "message": "Standard"
+  },
+  "sshAgentPresentHint": {
+    "message": "Diesen Schlüssel immer oder nie anbieten. Sobald ein Schlüssel auf immer steht, werden nur diese angeboten. Am Eintrag gespeichert, also synchronisiert."
+  },
+  "sshAgentPresentNever": {
+    "message": "Nie"
+  },
   "sshKey": {
     "message": "SSH-Schlüssel"
   },

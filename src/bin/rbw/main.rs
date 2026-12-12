@@ -1704,6 +1704,19 @@ enum Opt {
             help = "Passphrase for an encrypted --from-file export; alternatively set $RBW_EXPORT_PASSPHRASE"
         )]
         from_file_passphrase: Option<String>,
+        #[arg(
+            long = "setting",
+            value_name = "NAME=on|off",
+            value_parser = Suggest(item_settings::SETTING_VALUES),
+            hide_possible_values = true,
+            conflicts_with_all = ["yaml", "json", "field", "patch", "from_file"],
+            help = "Switch one of rbw's settings for this item \
+                (e.g. passkey.skipPassword=on, sshAgent.present=off), kept \
+                as a special custom field: on, off, or default (removes the \
+                field; so does off for a setting that is only on or off). \
+                Repeatable; saves without opening an editor"
+        )]
+        settings: Vec<String>,
     },
 
     #[command(
@@ -3239,6 +3252,37 @@ impl AgentCmd {
     }
 }
 
+/// Any string, with `.0` offered to shell completion: for values rbw checks
+/// itself (config keys, `--setting`), so a key rbw knows but the list
+/// lacks is not refused here.
+#[derive(Clone, Copy)]
+struct Suggest(&'static [&'static str]);
+
+impl clap::builder::TypedValueParser for Suggest {
+    type Value = String;
+
+    fn parse_ref(
+        &self,
+        cmd: &clap::Command,
+        arg: Option<&clap::Arg>,
+        value: &std::ffi::OsStr,
+    ) -> Result<String, clap::Error> {
+        clap::builder::StringValueParser::new().parse_ref(cmd, arg, value)
+    }
+
+    fn possible_values(
+        &self,
+    ) -> Option<Box<dyn Iterator<Item = clap::builder::PossibleValue> + '_>>
+    {
+        Some(Box::new(
+            self.0
+                .iter()
+                .copied()
+                .map(clap::builder::PossibleValue::new),
+        ))
+    }
+}
+
 #[derive(Copy, Clone, Debug, Eq, PartialEq, clap::ValueEnum)]
 enum CompletionShell {
     Bash,
@@ -3269,14 +3313,22 @@ enum Config {
     },
     #[command(about = "Set a configuration option")]
     Set {
-        #[arg(help = "Configuration key to set")]
+        #[arg(
+            help = "Configuration key to set",
+            value_parser = Suggest(commands::CONFIG_KEYS),
+            hide_possible_values = true
+        )]
         key: String,
         #[arg(help = "Value to set the configuration option to")]
         value: String,
     },
     #[command(about = "Reset a configuration option to its default")]
     Unset {
-        #[arg(help = "Configuration key to unset")]
+        #[arg(
+            help = "Configuration key to unset",
+            value_parser = Suggest(commands::CONFIG_KEYS),
+            hide_possible_values = true
+        )]
         key: String,
     },
     #[command(
@@ -4937,7 +4989,11 @@ fn redact_guard(opt: &Opt) -> anyhow::Result<()> {
         Opt::Run { .. } => Some("run"),
         Opt::Copy { .. } => Some("copy"),
         Opt::Export { .. } => Some("export"),
-        Opt::Edit { patch: false, .. } => Some("edit"),
+        Opt::Edit {
+            patch: false,
+            settings,
+            ..
+        } if settings.is_empty() => Some("edit"),
         Opt::SecretService { .. } => Some("secret-service"),
         Opt::Generate { name: Some(_), .. } => Some("generate NAME"),
         Opt::Add { generate: true, .. } => Some("add --generate"),
@@ -6115,6 +6171,7 @@ fn main() {
             patch,
             from_file,
             from_file_passphrase,
+            settings,
         } => commands::edit(
             find_args.needles,
             find_args.user.as_deref(),
@@ -6135,6 +6192,7 @@ fn main() {
             },
             from_file.as_deref(),
             from_file_passphrase.as_deref(),
+            &settings,
         ),
         Opt::Set {
             find_args,
@@ -6822,7 +6880,18 @@ fn main() {
                         "rbw",
                         &mut std::io::stdout(),
                     );
-                    println!("{}", include_str!("completion/rbw.fish"));
+                    println!(
+                        "{}",
+                        include_str!("completion/rbw.fish")
+                            .replace(
+                                "@RBW_CONFIG_KEYS@",
+                                &commands::CONFIG_KEYS.join(" "),
+                            )
+                            .replace(
+                                "@RBW_SETTING_VALUES@",
+                                &item_settings::SETTING_VALUES.join(" "),
+                            )
+                    );
                 }
                 CompletionShell::Zsh => {
                     clap_complete::generate(

@@ -633,7 +633,9 @@ let
             field = mkNullOrStr ''
               Serve the SSH keys whose custom field of this name is explicitly
               true (`true`, `yes`, `1` or `on`). Any other value, or a field
-              that fails to decrypt, leaves the key out.
+              that fails to decrypt, leaves the key out. Deprecated: mark keys
+              with the item field `dev.pschmitt.rbw.sshAgent.present` instead,
+              which needs no config.
             '';
           };
         };
@@ -641,7 +643,8 @@ let
         description = ''
           Which SSH keys rbw-agent's ssh agent serves. A key is served when
           any of `keys`, `folders` or `field` selects it; with none of them
-          set, every key is served.
+          set, every key is served. The item field
+          `dev.pschmitt.rbw.sshAgent.present` decides before these.
         '';
       };
       unlockNoEcho = mkOption {
@@ -831,6 +834,11 @@ let
                 Honour the item field `dev.pschmitt.rbw.passkey.skipPassword`:
                 use (or create) that item's passkeys without the master
                 password, also when the site requires user verification.
+              '';
+              sshAgentPresentField = feature ''
+                Honour the item field `dev.pschmitt.rbw.sshAgent.present` on SSH
+                keys: `true` always offers the key, `false` never; once any key
+                says `true`, only those are offered.
               '';
               follows = feature ''
                 Honour `dev.pschmitt.rbw.follows` (and the old `rbw.follows`):

@@ -10,6 +10,9 @@
   `keyguard.link.N` (its own fields win when both are there), replaces
   `rbw.follows` when it next changes what an item follows, and keeps writing
   Keyguard's link alongside its own so Keyguard shows the items as linked.
+* `sshAgent.field` is deprecated in favour of the item field
+  `dev.pschmitt.rbw.sshAgent.present`; it still works, and
+  `rbw config set sshAgent.field` says so.
 * Updated the psl and rustls (0.23.49) Rust crates.
 * `rbw passkey hybrid` is now `rbw passkey remote` and `--qr-image` is
   `--image`; the old names still work. `--camera` and `--image` complete file
@@ -78,7 +81,7 @@
 ### Added
 
 * Per-item settings, kept on the item as custom fields named
-  `dev.pschmitt.rbw.<area>.<setting>` (on when `true`), so they sync and can
+  `dev.pschmitt.rbw.<area>.<setting>` (on when exactly `true`), so they sync and can
   be set in Bitwarden's web vault too. The first,
   `dev.pschmitt.rbw.passkey.skipPassword`, uses (or creates) the item's
   passkeys without the master password, also when the site requires user
@@ -93,6 +96,16 @@
   `links` for its links, which also need `features.links`). A switched-off
   field is an ordinary custom field again, and the extension's editor drops
   its switch.
+* `dev.pschmitt.rbw.sshAgent.present` on an SSH key (the per-item field
+  proposed in #215 and #216): `true` makes rbw's SSH agent always offer the
+  key, `false` never; once any key says `true`, only those are offered. Keys
+  without it follow the `sshAgent` config as before. It needs no config
+  (`features.sshAgentPresentField` switches it off). The extension's editor
+  has an "always / never / default" choice on SSH keys.
+* Shorthands for these settings: `rbw edit ITEM --setting NAME=on|off|default`
+  (repeatable, no editor, completes in bash, zsh and fish), a SETTINGS
+  section in `rbw show`, and `O` in the TUI for a list of the item's settings
+  that space switches. `rbw config set`/`unset` complete the config keys.
 * `rbw passkey remote --camera` can switch cameras while it looks for the
   code: a list in the window's header, `c` for the list in the full-screen
   interface (the next camera in the line preview). It offers the cameras

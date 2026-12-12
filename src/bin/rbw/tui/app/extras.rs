@@ -19,6 +19,47 @@ use super::{
 
 use crate::sends::{SendInfo, SendType};
 
+// ---- item settings ---------------------------------------------------------
+
+// One of rbw's settings of the item (`O`), as it is set now: `Some(on)` or
+// `None` (no field).
+pub struct ItemSettingRow {
+    pub setting: &'static crate::item_settings::Setting,
+    pub value: Option<bool>,
+}
+
+impl ItemSettingRow {
+    pub fn line(&self) -> String {
+        let mark = match (self.value, self.setting.tri_state) {
+            (Some(true), _) => "[x]",
+            (Some(false), true) => "[-]",
+            _ => "[ ]",
+        };
+        let state = match (self.value, self.setting.tri_state) {
+            (Some(true), true) => " (always)",
+            (Some(false), true) => " (never)",
+            (None, true) => " (default)",
+            _ => "",
+        };
+        format!("{mark} {}{state}", self.setting.label)
+    }
+}
+
+pub struct ItemSettingsView {
+    pub items: Vec<ItemSettingRow>,
+    pub selected: usize,
+}
+
+// The next value of a setting: on and off, or on, off and none for a
+// tri-state one.
+fn next_setting_value(tri_state: bool, value: Option<bool>) -> Option<bool> {
+    match (tri_state, value) {
+        (true, Some(true)) => Some(false),
+        (_, None) | (false, Some(false)) => Some(true),
+        _ => None,
+    }
+}
+
 // ---- collections -----------------------------------------------------------
 
 impl App {
@@ -237,6 +278,130 @@ fn remove_passkey(
 }
 
 impl App {
+    // `O`: rbw's settings of the selected item, those that apply to its
+    // type and that `features` leaves on.
+    pub(super) fn open_item_settings(&mut self) {
+        self.ensure_detail();
+        let Some(detail) = self.current_detail() else {
+            self.set_status(Level::Warn, "nothing selected");
+            return;
+        };
+        let features = crate::item_settings::features();
+        let ssh_key = matches!(detail.data, DecryptedData::SshKey { .. });
+        let items: Vec<ItemSettingRow> = crate::item_settings::SETTINGS
+            .iter()
+            .filter(|setting| {
+                crate::item_settings::honoured(&features, setting.field)
+                    && (setting.field
+                        != crate::item_settings::SSH_AGENT_PRESENT
+                        || ssh_key)
+            })
+            .map(|setting| {
+                let value = detail
+                    .fields
+                    .iter()
+                    .find(|field| {
+                        field.name.as_deref().map(str::trim)
+                            == Some(setting.field)
+                    })
+                    .and_then(|field| {
+                        let value = field.value.as_deref().unwrap_or("");
+                        if setting.tri_state {
+                            rbw::config::SshAgentConfig::present_value(value)
+                        } else {
+                            (value.trim() == "true").then_some(true)
+                        }
+                    });
+                ItemSettingRow { setting, value }
+            })
+            .collect();
+        if items.is_empty() {
+            self.set_status(
+                Level::Info,
+                "no settings for this item (or switched off in features)",
+            );
+            return;
+        }
+        self.mode =
+            Mode::ItemSettings(ItemSettingsView { items, selected: 0 });
+    }
+
+    pub(super) fn handle_item_settings(&mut self, key: KeyEvent) {
+        let action = if is_ctrl_c(key) {
+            Some(TuiAction::PasskeyClose)
+        } else {
+            self.keymap.action_in(key, true, TuiAction::ITEM_SETTING)
+        };
+        match action {
+            Some(TuiAction::PasskeyClose) => self.mode = Mode::Normal,
+            Some(TuiAction::PasskeyMoveDown | TuiAction::PasskeyMoveUp) => {
+                let delta = if action == Some(TuiAction::PasskeyMoveDown) {
+                    1
+                } else {
+                    -1
+                };
+                if let Mode::ItemSettings(v) = &mut self.mode {
+                    v.selected = step(v.selected, v.items.len(), delta);
+                }
+            }
+            Some(TuiAction::ItemSettingToggle) => {
+                if self.reject_if_read_only()
+                    || self.refuse_if_redacted("changing an item's settings")
+                {
+                    return;
+                }
+                self.toggle_item_setting();
+            }
+            _ => {}
+        }
+    }
+
+    // Switch the highlighted setting and save the item.
+    fn toggle_item_setting(&mut self) {
+        let picked = match &self.mode {
+            Mode::ItemSettings(v) => v.items.get(v.selected).map(|row| {
+                (
+                    v.selected,
+                    row.setting,
+                    next_setting_value(row.setting.tri_state, row.value),
+                )
+            }),
+            _ => None,
+        };
+        let Some((index, setting, value)) = picked else {
+            return;
+        };
+        let (Some(owner), Some(entry)) =
+            (self.current_owner(), self.current_entry())
+        else {
+            self.set_status(Level::Warn, "nothing selected");
+            return;
+        };
+        self.ensure_detail();
+        let Some(detail) =
+            self.detail_cache.get(&(owner, entry.id.clone())).cloned()
+        else {
+            self.set_status(Level::Error, "could not decrypt item");
+            return;
+        };
+        let mut base = commands::decrypted_to_editable(&detail);
+        commands::with_settings(&mut base, &[(setting.field, value)]);
+        match self.persist_editable(owner, &entry, &base) {
+            Ok(()) => {
+                if let Mode::ItemSettings(v) = &mut self.mode {
+                    if let Some(row) = v.items.get_mut(index) {
+                        row.value = value;
+                    }
+                }
+                self.set_status(
+                    Level::Success,
+                    format!("saved: {}", setting.label),
+                );
+            }
+            Err(e) => self.set_status(Level::Error, format!("{e:#}")),
+        }
+    }
+
     // `P`: the selected login's passkeys.
     pub(super) fn open_passkeys(&mut self) {
         self.ensure_detail();
@@ -945,6 +1110,17 @@ impl App {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn item_settings_cycle() {
+        // On and off: a plain setting has no "false" (off removes it).
+        assert_eq!(next_setting_value(false, None), Some(true));
+        assert_eq!(next_setting_value(false, Some(true)), None);
+        // Tri-state: on, off (an explicit false), default (no field).
+        assert_eq!(next_setting_value(true, None), Some(true));
+        assert_eq!(next_setting_value(true, Some(true)), Some(false));
+        assert_eq!(next_setting_value(true, Some(false)), None);
+    }
     use crate::tui::app::{ArchivedFilter, TrashFilter};
     use crate::tui::keymap::Keymap;
 

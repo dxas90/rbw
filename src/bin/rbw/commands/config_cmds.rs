@@ -66,6 +66,9 @@ pub fn config_get(key: &str) -> anyhow::Result<()> {
         "features.passkeySkipPasswordField" => {
             Some(config.features.passkey_skip_password_field.to_string())
         }
+        "features.sshAgentPresentField" => {
+            Some(config.features.ssh_agent_present_field.to_string())
+        }
         "features.follows" => Some(config.features.follows.to_string()),
         "features.links" => Some(config.features.links.to_string()),
         "features.keyguardCompat.enabled" => {
@@ -312,6 +315,7 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                 .context("failed to parse value for tui.lockTimeout")?;
         }
         "features.passkeySkipPasswordField"
+        | "features.sshAgentPresentField"
         | "features.follows"
         | "features.links"
         | "features.keyguardCompat.enabled"
@@ -323,6 +327,9 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
             *match key {
                 "features.passkeySkipPasswordField" => {
                     &mut features.passkey_skip_password_field
+                }
+                "features.sshAgentPresentField" => {
+                    &mut features.ssh_agent_present_field
                 }
                 "features.follows" => &mut features.follows,
                 "features.links" => &mut features.links,
@@ -355,6 +362,12 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                 "sshAgent.field must not be empty; unset it instead"
             );
             config.ssh_agent.field = Some(value.to_string());
+            eprintln!(
+                "note: sshAgent.field is deprecated; mark keys with the item \
+                 field {} instead (rbw edit KEY --setting \
+                 sshAgent.present=on), see docs/special-custom-fields.md",
+                rbw::config::SSH_AGENT_PRESENT_FIELD
+            );
         }
         "browser.fingerprintAutoStart" => {
             config.browser.fingerprint_auto_start = value.parse().context(
@@ -542,6 +555,9 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         }
         "features.passkeySkipPasswordField" => {
             config.features.passkey_skip_password_field = true;
+        }
+        "features.sshAgentPresentField" => {
+            config.features.ssh_agent_present_field = true;
         }
         "features.follows" => config.features.follows = true,
         "features.links" => config.features.links = true,
