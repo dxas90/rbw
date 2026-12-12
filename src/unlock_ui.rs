@@ -20,6 +20,41 @@ pub struct PasskeyRequest {
     pub create: bool,
 }
 
+/// Where a passkey request of another device stands, for the interface that
+/// shows it: its steps, what is going on and, at the end, how it went.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    pub steps: Vec<ProgressStep>,
+    /// What is going on ("Signing in on the other device"), or at the end
+    /// what came of it.
+    pub title: String,
+    /// The site and account once known, else what the QR code asks for.
+    pub subtitle: String,
+    /// `None` while it goes on, then whether it worked.
+    pub outcome: Option<bool>,
+    /// What the end says: what to do next, or what went wrong.
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProgressStep {
+    /// One word, for a strip of steps ("Approve").
+    pub short: String,
+    /// A line, for a checklist ("Waiting for your approval").
+    pub label: String,
+    /// How it goes or went ("Synchronizing the vault\u{2026}").
+    pub detail: Option<String>,
+    pub state: StepState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepState {
+    Todo,
+    Active,
+    Done,
+    Failed,
+}
+
 static PASSKEY_REQUEST: std::sync::Mutex<Option<PasskeyRequest>> =
     std::sync::Mutex::new(None);
 
@@ -60,12 +95,7 @@ impl Preview {
         match self.0 {}
     }
 
-    pub fn state(
-        &mut self,
-        _title: &str,
-        _detail: &str,
-        _outcome: Option<bool>,
-    ) {
+    pub fn progress(&mut self, _progress: &Progress) {
         match self.0 {}
     }
 

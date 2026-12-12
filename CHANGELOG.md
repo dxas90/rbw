@@ -54,6 +54,14 @@
   else in a new login, synchronizes the vault and sends the registration
   back.
 * The progress and result lines of `rbw passkey remote` are coloured.
+* The GTK window of `rbw passkey remote` shows its steps (unlock, scan,
+  connect, approve, then sign or create) as a strip above the camera and the
+  dialogs, and as a checklist with what each step is doing once the camera
+  is done ("Saving the passkey's signature counter in the vault…"). It no
+  longer stays on "approval needed" after the password was accepted. The
+  approval card names the site, the entry and the account; a request to
+  create a passkey says so throughout. On success it ends on a check mark
+  with a countdown before the window closes.
 * The camera preview also works in a terminal that speaks the kitty graphics
   protocol (kitty, WezTerm, Ghostty), and in a window whenever there is a
   display, not only when the unlock interface auto-detects as GTK.

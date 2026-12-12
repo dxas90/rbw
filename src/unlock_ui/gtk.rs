@@ -8,13 +8,41 @@ use std::rc::Rc;
 
 /// The window of a running preview. An unlock, a passkey choice or approval
 /// takes it over instead of opening a second window, and hands it back
-/// afterwards.
+/// afterwards. The strip of steps stays at its top meanwhile.
 #[derive(Clone)]
 struct Host {
     window: gtk::Window,
     header: gtk::HeaderBar,
-    body: gtk::Box,
+    // Below the strip: the preview's own content, or a dialog's body.
+    slot: gtk::Box,
+    content: gtk::Box,
+    strip: gtk::Box,
+    stack: gtk::Stack,
     cancel: Rc<Cell<bool>>,
+}
+
+impl Host {
+    /// Show a dialog's `body` instead of the preview's pictures or state,
+    /// under the strip of steps.
+    fn lend(&self, body: &gtk::Box) {
+        self.slot.remove(&self.content);
+        self.slot.append(body);
+        self.strip.set_visible(self.strip.first_child().is_some());
+    }
+
+    /// Show the preview's own content again.
+    fn restore(&self, header: bool, body: &gtk::Box) {
+        if header {
+            self.window.set_titlebar(Some(&self.header));
+        }
+        self.slot.remove(body);
+        self.slot.append(&self.content);
+        self.strip.set_visible(
+            self.strip.first_child().is_some()
+                && self.stack.visible_child_name().as_deref()
+                    == Some("camera"),
+        );
+    }
 }
 
 thread_local! {
@@ -59,6 +87,7 @@ pub(super) struct GtkDialog {
     cancel: Rc<Cell<bool>>,
     // The preview window this dialog borrowed, put back on drop.
     host: Option<Host>,
+    body: gtk::Box,
     issue: Option<&'static str>,
     // A passkey approval keeps its own window title.
     fixed_title: bool,
@@ -67,9 +96,24 @@ pub(super) struct GtkDialog {
 const PASSKEY_CSS: &str = "
 .rbw-key { border: 2px solid #8b6cf0; border-radius: 999px; padding: 16px; color: #8b6cf0; }
 .rbw-card { background: alpha(currentColor, 0.07); border-radius: 12px; padding: 10px 14px; }
+.rbw-bar { min-height: 4px; border-radius: 2px; background: alpha(currentColor, 0.15); }
+.rbw-bar.done { background: #8b6cf0; }
+.rbw-bar.active { background: #b9a7ff; }
+.rbw-bar.failed { background: #e01b24; }
+.rbw-dot { min-width: 16px; min-height: 16px; border-radius: 999px; border: 2px solid alpha(currentColor, 0.3); }
+.rbw-check { background: #2b8a57; color: white; border-radius: 999px; padding: 3px; }
+.rbw-cross { background: #c01c28; color: white; border-radius: 999px; padding: 3px; }
+.rbw-done { background: alpha(#3ddc84, 0.18); color: #26a269; border-radius: 999px; padding: 20px; }
 ";
 
-fn passkey_header(request: &super::PasskeyRequest) -> gtk::Box {
+/// The styles of the passkey dialog and the sign-in's progress, once.
+fn install_css() {
+    thread_local! {
+        static INSTALLED: Cell<bool> = const { Cell::new(false) };
+    }
+    if INSTALLED.replace(true) {
+        return;
+    }
     if let Some(display) = gtk::gdk::Display::default() {
         let provider = gtk::CssProvider::new();
         #[allow(deprecated, reason = "load_from_string needs GTK 4.12")]
@@ -80,20 +124,25 @@ fn passkey_header(request: &super::PasskeyRequest) -> gtk::Box {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
+}
+
+fn passkey_header(request: &super::PasskeyRequest) -> gtk::Box {
+    install_css();
     let header = gtk::Box::new(gtk::Orientation::Vertical, 10);
     let icon = gtk::Image::from_icon_name("dialog-password-symbolic");
     icon.set_pixel_size(32);
     icon.add_css_class("rbw-key");
     icon.set_halign(gtk::Align::Center);
     header.append(&icon);
-    let heading = gtk::Label::new(Some("Sign in with a passkey"));
+    let heading = gtk::Label::new(Some(if request.create {
+        "Create a passkey for the other device?"
+    } else {
+        "Sign in on the other device?"
+    }));
     heading.add_css_class("title-3");
+    heading.set_wrap(true);
+    heading.set_justify(gtk::Justification::Center);
     header.append(&heading);
-    let hint =
-        gtk::Label::new(Some("Enter your master password to approve."));
-    hint.add_css_class("dim-label");
-    hint.add_css_class("caption");
-    header.append(&hint);
     let card = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     card.add_css_class("rbw-card");
     card.set_hexpand(true);
@@ -101,21 +150,31 @@ fn passkey_header(request: &super::PasskeyRequest) -> gtk::Box {
     key.set_pixel_size(20);
     card.append(&key);
     let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    let entry = gtk::Label::new(Some(&request.entry));
-    entry.set_xalign(0.0);
-    entry.set_ellipsize(gtk::pango::EllipsizeMode::End);
-    entry.add_css_class("heading");
-    text.append(&entry);
-    if let Some(user) = &request.user {
-        let user = gtk::Label::new(Some(user));
-        user.set_xalign(0.0);
-        user.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        user.add_css_class("dim-label");
-        user.add_css_class("caption");
-        text.append(&user);
-    }
+    let site = gtk::Label::new(Some(&request.site));
+    site.set_xalign(0.0);
+    site.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    site.add_css_class("heading");
+    text.append(&site);
+    let about = request.user.as_ref().map_or_else(
+        || request.entry.clone(),
+        |user| format!("{} \u{b7} {user}", request.entry),
+    );
+    let about = gtk::Label::new(Some(&about));
+    about.set_xalign(0.0);
+    about.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    about.add_css_class("dim-label");
+    about.add_css_class("caption");
+    text.append(&about);
     card.append(&text);
     header.append(&card);
+    let hint = gtk::Label::new(Some(if request.create {
+        "Enter your master password to create it."
+    } else {
+        "Enter your master password to approve."
+    }));
+    hint.add_css_class("dim-label");
+    hint.add_css_class("caption");
+    header.append(&hint);
     header
 }
 
@@ -300,11 +359,13 @@ impl GtkDialog {
             body.append(&logo);
         }
         body.append(&pages);
-        if host.is_some() {
+        if let Some(host) = &host {
             // The size of the preview it replaces: the window keeps still.
-            body.set_size_request(640, 420);
+            body.set_size_request(640, 400);
+            host.lend(&body);
+        } else {
+            window.set_child(Some(&body));
         }
-        window.set_child(Some(&body));
         // The red outline of a rejected password goes once the user types.
         entry.connect_changed(|entry| entry.remove_css_class("error"));
         let cancel = host.as_ref().map_or_else(
@@ -377,6 +438,7 @@ impl GtkDialog {
             submit,
             cancel,
             host,
+            body,
             issue: None,
             fixed_title: passkey.is_some(),
         })
@@ -590,11 +652,13 @@ pub(super) fn choose(
         .hscrollbar_policy(gtk::PolicyType::Never)
         .build();
     body.append(&scroll);
-    if host.is_some() {
+    if let Some(host) = &host {
         // The size of the preview it replaces: the window keeps still.
-        body.set_size_request(640, 420);
+        body.set_size_request(640, 400);
+        host.lend(&body);
+    } else {
+        window.set_child(Some(&body));
     }
-    window.set_child(Some(&body));
     let chosen = Rc::new(Cell::new(None::<usize>));
     let cancel = host.as_ref().map_or_else(
         || Rc::new(Cell::new(false)),
@@ -652,8 +716,7 @@ pub(super) fn choose(
     };
     if let Some(host) = host {
         // Give the preview its window back.
-        host.window.set_titlebar(Some(&host.header));
-        host.window.set_child(Some(&host.body));
+        host.restore(true, &body);
     } else {
         window.destroy();
     }
@@ -663,12 +726,22 @@ pub(super) fn choose(
 
 /// A small window with the live pictures of a camera, so the user can see
 /// whether the other device's screen is in view.
+///
+/// It stays for the whole sign-in: a strip of its steps at the top, then a
+/// checklist of them.
 pub struct Preview {
     window: gtk::Window,
     picture: gtk::Picture,
     stack: gtk::Stack,
-    spinner: gtk::Spinner,
+    strip: gtk::Box,
+    cells: Vec<(gtk::Box, gtk::Label)>,
     heading: gtk::Label,
+    subtitle: gtk::Label,
+    checklist: gtk::Box,
+    rows: Vec<Row>,
+    error: gtk::Label,
+    done_heading: gtk::Label,
+    done_detail: gtk::Label,
     hint: gtk::Label,
     cancel_button: gtk::Button,
     cancel: Rc<Cell<bool>>,
@@ -676,14 +749,98 @@ pub struct Preview {
     camera_hint: String,
 }
 
+/// One step in the checklist: its mark (to do, a spinner, done, failed),
+/// what it is and how it went.
+struct Row {
+    mark: gtk::Stack,
+    spinner: gtk::Spinner,
+    label: gtk::Label,
+    detail: gtk::Label,
+}
+
+impl Row {
+    fn new() -> (gtk::Box, Self) {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let mark = gtk::Stack::new();
+        mark.set_valign(gtk::Align::Start);
+        mark.set_size_request(22, 22);
+        let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        dot.add_css_class("rbw-dot");
+        dot.set_halign(gtk::Align::Center);
+        dot.set_valign(gtk::Align::Center);
+        mark.add_named(&dot, Some("todo"));
+        let spinner = gtk::Spinner::new();
+        mark.add_named(&spinner, Some("active"));
+        let check = gtk::Image::from_icon_name("object-select-symbolic");
+        check.add_css_class("rbw-check");
+        check.set_halign(gtk::Align::Center);
+        check.set_valign(gtk::Align::Center);
+        mark.add_named(&check, Some("done"));
+        let cross = gtk::Image::from_icon_name("window-close-symbolic");
+        cross.add_css_class("rbw-cross");
+        cross.set_halign(gtk::Align::Center);
+        cross.set_valign(gtk::Align::Center);
+        mark.add_named(&cross, Some("failed"));
+        row.append(&mark);
+        let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let label = gtk::Label::new(None);
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        text.append(&label);
+        let detail = gtk::Label::new(None);
+        detail.set_xalign(0.0);
+        detail.set_wrap(true);
+        detail.add_css_class("dim-label");
+        detail.add_css_class("caption");
+        text.append(&detail);
+        row.append(&text);
+        (
+            row,
+            Self {
+                mark,
+                spinner,
+                label,
+                detail,
+            },
+        )
+    }
+
+    fn show(&self, step: &super::ProgressStep) {
+        use super::StepState;
+        let name = match step.state {
+            StepState::Todo => "todo",
+            StepState::Active => "active",
+            StepState::Done => "done",
+            StepState::Failed => "failed",
+        };
+        self.mark.set_visible_child_name(name);
+        self.spinner.set_spinning(step.state == StepState::Active);
+        self.label.set_text(&step.label);
+        if step.state == StepState::Todo {
+            self.label.add_css_class("dim-label");
+        } else {
+            self.label.remove_css_class("dim-label");
+        }
+        if step.state == StepState::Active {
+            self.label.add_css_class("heading");
+        } else {
+            self.label.remove_css_class("heading");
+        }
+        self.detail
+            .set_text(step.detail.as_deref().unwrap_or_default());
+        self.detail.set_visible(step.detail.is_some());
+    }
+}
+
 impl Preview {
     pub fn open(hint: &str) -> anyhow::Result<Self> {
         gtk::init().context("could not open GTK window")?;
+        install_css();
         let application = application()?;
         let window = gtk::Window::builder()
             .application(&application)
             .resizable(false)
-            .title("Scan the QR code")
+            .title("Passkey via QR code")
             .build();
         window.set_icon_name(Some("rbw"));
         let header = gtk::HeaderBar::new();
@@ -691,35 +848,81 @@ impl Preview {
         let cancel_button = gtk::Button::with_label("Cancel");
         header.pack_start(&cancel_button);
         window.set_titlebar(Some(&header));
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        body.set_margin_top(12);
-        body.set_margin_bottom(12);
-        body.set_margin_start(12);
-        body.set_margin_end(12);
+        let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // The steps; empty and hidden until the first one is known.
+        let strip = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        strip.set_homogeneous(true);
+        strip.set_margin_top(14);
+        strip.set_margin_start(16);
+        strip.set_margin_end(16);
+        strip.set_visible(false);
+        outer.append(&strip);
+        let slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        outer.append(&slot);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        content.set_margin_top(12);
+        content.set_margin_bottom(12);
+        content.set_margin_start(12);
+        content.set_margin_end(12);
         let picture = gtk::Picture::new();
         // The camera's pictures first; once the QR code is read, the same
         // window shows how the sign-in goes.
-        let stack = gtk::Stack::new();
+        let stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(150)
+            .build();
         stack.set_size_request(640, 360);
         stack.add_named(&picture, Some("camera"));
-        let status = gtk::Box::new(gtk::Orientation::Vertical, 14);
-        status.set_valign(gtk::Align::Center);
-        status.set_halign(gtk::Align::Center);
-        let spinner = gtk::Spinner::new();
-        spinner.set_size_request(48, 48);
-        status.append(&spinner);
+        let status = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        status.set_margin_top(12);
+        status.set_margin_start(12);
+        status.set_margin_end(12);
         let heading = gtk::Label::new(None);
         heading.add_css_class("title-2");
         heading.set_wrap(true);
-        heading.set_justify(gtk::Justification::Center);
+        heading.set_xalign(0.0);
         status.append(&heading);
+        let subtitle = gtk::Label::new(None);
+        subtitle.add_css_class("dim-label");
+        subtitle.set_wrap(true);
+        subtitle.set_xalign(0.0);
+        status.append(&subtitle);
+        let checklist = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        checklist.set_margin_top(16);
+        status.append(&checklist);
+        let error = gtk::Label::new(None);
+        error.add_css_class("error");
+        error.set_wrap(true);
+        error.set_xalign(0.0);
+        error.set_margin_top(12);
+        error.set_visible(false);
+        status.append(&error);
         stack.add_named(&status, Some("status"));
-        body.append(&stack);
+        let done = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        done.set_valign(gtk::Align::Center);
+        done.set_halign(gtk::Align::Center);
+        let check = gtk::Image::from_icon_name("object-select-symbolic");
+        check.set_pixel_size(44);
+        check.add_css_class("rbw-done");
+        check.set_halign(gtk::Align::Center);
+        done.append(&check);
+        let done_heading = gtk::Label::new(None);
+        done_heading.add_css_class("title-2");
+        done.append(&done_heading);
+        let done_detail = gtk::Label::new(None);
+        done_detail.add_css_class("dim-label");
+        done_detail.set_wrap(true);
+        done_detail.set_max_width_chars(48);
+        done_detail.set_justify(gtk::Justification::Center);
+        done.append(&done_detail);
+        stack.add_named(&done, Some("done"));
+        content.append(&stack);
         let label = gtk::Label::new(Some(hint));
         label.add_css_class("dim-label");
         label.set_wrap(true);
-        body.append(&label);
-        window.set_child(Some(&body));
+        content.append(&label);
+        slot.append(&content);
+        window.set_child(Some(&outer));
         let cancel = Rc::new(Cell::new(false));
         let signal = cancel.clone();
         cancel_button.connect_clicked(move |_| signal.set(true));
@@ -750,7 +953,10 @@ impl Preview {
             *host.borrow_mut() = Some(Host {
                 window: window.clone(),
                 header: header.clone(),
-                body: body.clone(),
+                slot: slot.clone(),
+                content: content.clone(),
+                strip: strip.clone(),
+                stack: stack.clone(),
                 cancel: cancel.clone(),
             });
         });
@@ -760,8 +966,15 @@ impl Preview {
             window,
             picture,
             stack,
-            spinner,
+            strip,
+            cells: Vec::new(),
             heading,
+            subtitle,
+            checklist,
+            rows: Vec::new(),
+            error,
+            done_heading,
+            done_detail,
             hint: label,
             cancel_button,
             cancel,
@@ -772,42 +985,87 @@ impl Preview {
     /// Show the camera's pictures again, after a state (the window can open
     /// on the unlock, before the camera starts).
     pub fn camera(&mut self) {
-        self.window.set_title(Some("Scan the QR code"));
         self.hint.set_text(&self.camera_hint);
-        self.spinner.set_spinning(false);
+        self.hint.set_visible(true);
         self.cancel_button.set_label("Cancel");
         self.stack.set_visible_child_name("camera");
+        self.strip.set_visible(!self.cells.is_empty());
         pump();
     }
 
-    /// Replace the camera's pictures with a state: a `title` with the
-    /// `detail` below it. `outcome` is `None` while the sign-in is going on
-    /// (a spinner), then `Some(true)` for done and `Some(false)` for failed.
-    pub fn state(
-        &mut self,
-        title: &str,
-        detail: &str,
-        outcome: Option<bool>,
-    ) {
-        self.window.set_title(Some(title));
-        self.heading.set_text(title);
-        self.hint.set_text(detail);
-        for class in ["success", "error"] {
-            self.heading.remove_css_class(class);
+    /// Show where the sign-in stands: the strip of steps, and in place of
+    /// the camera's pictures the checklist, or once it worked, its end.
+    pub fn progress(&mut self, progress: &super::Progress) {
+        use super::StepState;
+        if self.cells.len() != progress.steps.len() {
+            while let Some(child) = self.strip.first_child() {
+                self.strip.remove(&child);
+            }
+            while let Some(child) = self.checklist.first_child() {
+                self.checklist.remove(&child);
+            }
+            self.cells.clear();
+            self.rows.clear();
+            for _ in &progress.steps {
+                let cell = gtk::Box::new(gtk::Orientation::Vertical, 6);
+                let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                bar.add_css_class("rbw-bar");
+                cell.append(&bar);
+                let caption = gtk::Label::new(None);
+                caption.add_css_class("caption");
+                caption.set_xalign(0.0);
+                cell.append(&caption);
+                self.strip.append(&cell);
+                self.cells.push((bar, caption));
+                let (widget, row) = Row::new();
+                self.checklist.append(&widget);
+                self.rows.push(row);
+            }
         }
-        match outcome {
-            Some(true) => self.heading.add_css_class("success"),
-            Some(false) => self.heading.add_css_class("error"),
-            None => {}
+        for ((bar, caption), step) in self.cells.iter().zip(&progress.steps) {
+            for class in ["done", "active", "failed"] {
+                bar.remove_css_class(class);
+            }
+            match step.state {
+                StepState::Todo => {}
+                StepState::Active => bar.add_css_class("active"),
+                StepState::Done => bar.add_css_class("done"),
+                StepState::Failed => bar.add_css_class("failed"),
+            }
+            caption.set_text(&step.short);
+            if step.state == StepState::Todo {
+                caption.add_css_class("dim-label");
+            } else {
+                caption.remove_css_class("dim-label");
+            }
         }
-        self.spinner.set_visible(outcome.is_none());
-        self.spinner.set_spinning(outcome.is_none());
-        self.cancel_button.set_label(if outcome.is_none() {
+        for (row, step) in self.rows.iter().zip(&progress.steps) {
+            row.show(step);
+        }
+        self.heading.set_text(&progress.title);
+        self.subtitle.set_text(&progress.subtitle);
+        self.subtitle.set_visible(!progress.subtitle.is_empty());
+        let failed = progress.outcome == Some(false);
+        self.error
+            .set_text(if failed { &progress.detail } else { "" });
+        self.error
+            .set_visible(failed && !progress.detail.is_empty());
+        if progress.outcome == Some(true) {
+            self.done_heading.set_text(&progress.title);
+            self.done_detail.set_text(&progress.detail);
+            self.stack.set_visible_child_name("done");
+        } else {
+            self.stack.set_visible_child_name("status");
+        }
+        // The checklist says it all; the strip is for the camera and the
+        // dialogs.
+        self.strip.set_visible(false);
+        self.hint.set_visible(false);
+        self.cancel_button.set_label(if progress.outcome.is_none() {
             "Cancel"
         } else {
             "Close"
         });
-        self.stack.set_visible_child_name("status");
         pump();
     }
 
@@ -818,10 +1076,21 @@ impl Preview {
         Ok(())
     }
 
-    /// Show the window for `duration` at most, or until the user closes it.
+    /// Show the window for `duration` at most, or until the user closes it,
+    /// counting down below it.
     pub fn linger(&self, duration: std::time::Duration) {
         let deadline = std::time::Instant::now() + duration;
-        while std::time::Instant::now() < deadline && !self.cancel.get() {
+        self.hint.set_visible(true);
+        while !self.cancel.get() {
+            let left =
+                deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            self.hint.set_text(&format!(
+                "Closes in {} s",
+                left.as_secs() + u64::from(left.subsec_nanos() > 0)
+            ));
             pump();
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
@@ -961,8 +1230,7 @@ impl Drop for GtkDialog {
         self.entry.set_text("");
         if let Some(host) = self.host.take() {
             // Give the preview its window back; it goes on from here.
-            host.window.set_titlebar(Some(&host.header));
-            host.window.set_child(Some(&host.body));
+            host.restore(true, &self.body);
             pump();
             return;
         }

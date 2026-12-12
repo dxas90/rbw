@@ -129,6 +129,7 @@ impl Vault {
             .map_err(|_| WebauthnCError::InvalidMessageLength)?;
         let options = serde_json::to_value(options)
             .map_err(|_| WebauthnCError::InvalidRegistration)?;
+        step(Step::Approve, Some("Preparing the new passkey\u{2026}"));
         let args = self.args.clone();
         let response = tokio::task::block_in_place(move || {
             off_ui(move || passkey::hybrid_register(&args, options, &hash))
@@ -148,6 +149,7 @@ impl Vault {
             }
             WebauthnCError::InvalidRegistration
         })?;
+        signing("Sending it to the other device\u{2026}");
         registration(response)
     }
 
@@ -175,6 +177,10 @@ impl Vault {
             return Err(WebauthnCError::InvalidAssertion);
         }
         let (args, rp) = (self.args.clone(), options.rp_id.clone());
+        step(
+            Step::Approve,
+            Some("Looking up your passkey in the vault\u{2026}"),
+        );
         let value = tokio::task::block_in_place(move || {
             off_ui(move || {
                 passkey::hybrid_assert(&args, &rp, &hash, &allowed)
@@ -196,6 +202,7 @@ impl Vault {
             }
             WebauthnCError::InvalidAssertion
         })?;
+        signing("Sending the signature to the other device\u{2026}");
         serde_json::from_value(value)
             .map_err(|_| WebauthnCError::InvalidAssertion)
     }
@@ -271,6 +278,10 @@ pub fn choose(
     items: &[(String, Option<String>)],
 ) -> anyhow::Result<usize> {
     let (rp, items) = (rp.to_owned(), items.to_vec());
+    step_detail(
+        Step::Approve,
+        Some("Several passkeys fit: choose the one to use"),
+    );
     on_ui(move || choose_here(&rp, &items))
 }
 
@@ -329,15 +340,219 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// The steps of a request, in order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Step {
+    Unlock,
+    Scan,
+    Connect,
+    Approve,
+    Sign,
+}
+
+impl Step {
+    const fn index(self) -> usize {
+        match self {
+            Self::Unlock => 0,
+            Self::Scan => 1,
+            Self::Connect => 2,
+            Self::Approve => 3,
+            Self::Sign => 4,
+        }
+    }
+}
+
+const STEPS: [Step; 5] = [
+    Step::Unlock,
+    Step::Scan,
+    Step::Connect,
+    Step::Approve,
+    Step::Sign,
+];
+
+/// Where the request stands, from any thread.
+struct Track {
+    // The other device asks for a new passkey.
+    create: bool,
+    camera: bool,
+    current: Option<Step>,
+    details: [Option<String>; 5],
+    subtitle: String,
+    // How it ended, and what to say about it.
+    end: Option<(bool, String)>,
+}
+
+static TRACK: std::sync::Mutex<Track> = std::sync::Mutex::new(Track {
+    create: false,
+    camera: false,
+    current: None,
+    details: [None, None, None, None, None],
+    subtitle: String::new(),
+    end: None,
+});
+
 // The state to show next, from any thread; the window's thread picks it up.
-static STATUS: std::sync::Mutex<Option<(String, String, Option<bool>)>> =
+static STATUS: std::sync::Mutex<Option<rbw::unlock_ui::Progress>> =
     std::sync::Mutex::new(None);
 
-fn status(title: &str, detail: &str, outcome: Option<bool>) {
+fn track(change: impl FnOnce(&mut Track)) {
+    let progress = {
+        let Ok(mut track) = TRACK.lock() else {
+            return;
+        };
+        change(&mut track);
+        progress_of(&track)
+    };
     if let Ok(mut next) = STATUS.lock() {
-        *next = Some((title.to_owned(), detail.to_owned(), outcome));
+        *next = Some(progress);
     }
     apply_status();
+}
+
+/// `step` is the one going on now; those before it are done. `detail` says
+/// how it goes, when there is something to say.
+fn step(step: Step, detail: Option<&str>) {
+    track(|track| {
+        track.current = Some(step);
+        if let Some(detail) = detail {
+            track.details[step.index()] = Some(detail.to_owned());
+        }
+    });
+}
+
+/// Say how `step` goes or went, without moving on.
+fn step_detail(step: Step, detail: Option<&str>) {
+    track(|track| {
+        track.details[step.index()] = detail.map(str::to_owned);
+    });
+}
+
+/// The other device's request is being signed or the passkey stored: the
+/// vault work after the approval. `detail` is what happens right now.
+pub fn signing(detail: &str) {
+    step(Step::Sign, Some(detail));
+}
+
+/// What the user approves or approved, below the heading.
+fn subject(rp: &str, name: &str, user: Option<&str>) {
+    let user = user
+        .filter(|user| !user.is_empty())
+        .map(|user| format!(" ({})", shorten(user, 32)))
+        .unwrap_or_default();
+    let subject =
+        format!("{} \u{b7} {}{user}", shorten(rp, 48), shorten(name, 32));
+    track(|track| track.subtitle = subject);
+}
+
+fn creating() -> bool {
+    TRACK.lock().is_ok_and(|track| track.create)
+}
+
+/// "Passkey sign-in" or "Passkey creation", for notifications.
+fn request_name() -> &'static str {
+    if creating() {
+        "Passkey creation"
+    } else {
+        "Passkey sign-in"
+    }
+}
+
+fn progress_of(track: &Track) -> rbw::unlock_ui::Progress {
+    use rbw::unlock_ui::{ProgressStep, StepState};
+    let create = track.create;
+    let ok = track.end.as_ref().map(|(ok, _)| *ok);
+    let steps = STEPS
+        .iter()
+        .map(|&step| {
+            let state = match (track.current, ok) {
+                (_, Some(true)) => StepState::Done,
+                (Some(current), _) if step < current => StepState::Done,
+                (Some(current), Some(false)) if step == current => {
+                    StepState::Failed
+                }
+                (Some(current), None) if step == current => StepState::Active,
+                _ => StepState::Todo,
+            };
+            let (short, todo, active, done) = match step {
+                Step::Unlock => (
+                    "Unlock",
+                    "Unlock the vault",
+                    "Unlocking the vault",
+                    "Vault unlocked",
+                ),
+                Step::Scan => (
+                    "Scan",
+                    "Read the QR code",
+                    if track.camera {
+                        "Looking for the QR code"
+                    } else {
+                        "Reading the QR code"
+                    },
+                    "QR code read",
+                ),
+                Step::Connect => (
+                    "Connect",
+                    "Connect to the other device",
+                    "Connecting to the other device",
+                    "Connected to the other device",
+                ),
+                Step::Approve if create => (
+                    "Approve",
+                    "Approve the new passkey",
+                    "Waiting for your approval",
+                    "Approved",
+                ),
+                Step::Approve => (
+                    "Approve",
+                    "Approve the sign-in",
+                    "Waiting for your approval",
+                    "Approved",
+                ),
+                Step::Sign if create => (
+                    "Create",
+                    "Create the passkey",
+                    "Creating the passkey",
+                    "Passkey created and sent",
+                ),
+                Step::Sign => (
+                    "Sign",
+                    "Sign with your passkey",
+                    "Signing with your passkey",
+                    "Signed and sent",
+                ),
+            };
+            ProgressStep {
+                short: short.to_owned(),
+                label: match state {
+                    StepState::Todo => todo,
+                    StepState::Active | StepState::Failed => active,
+                    StepState::Done => done,
+                }
+                .to_owned(),
+                detail: track.details[step.index()].clone(),
+                state,
+            }
+        })
+        .collect();
+    let title = match (ok, create) {
+        (None, false) => "Signing in on the other device",
+        (None, true) => "Creating a passkey for the other device",
+        (Some(true), false) => "Passkey approved",
+        (Some(true), true) => "Passkey created",
+        (Some(false), false) => "Passkey sign-in failed",
+        (Some(false), true) => "Passkey creation failed",
+    };
+    rbw::unlock_ui::Progress {
+        steps,
+        title: title.to_owned(),
+        subtitle: track.subtitle.clone(),
+        outcome: ok,
+        detail: track
+            .end
+            .as_ref()
+            .map(|(_, detail)| detail.clone())
+            .unwrap_or_default(),
+    }
 }
 
 /// Show the pending state, when this thread owns the window.
@@ -345,8 +560,8 @@ fn apply_status() {
     WINDOW.with(|window| {
         if let Some(window) = window.borrow_mut().as_mut() {
             let next = STATUS.lock().ok().and_then(|mut next| next.take());
-            if let Some((title, detail, outcome)) = next {
-                window.state(&title, &detail, outcome);
+            if let Some(progress) = next {
+                window.progress(&progress);
             }
         }
     });
@@ -463,9 +678,6 @@ fn finish_window(ok: bool) {
 /// `last` lets it fade out sooner than the ones that still have a step to go.
 fn notice(summary: &str, body: &str, last: bool) {
     use std::sync::atomic::Ordering::SeqCst;
-    if !last {
-        status(summary, body, None);
-    }
     let expire = if last { 10_000 } else { 60_000 };
     let Ok(mut notifier) = NOTIFIER.lock() else {
         return;
@@ -524,7 +736,9 @@ pub fn verify_user(
 ) -> anyhow::Result<()> {
     let (rp, name, user) =
         (rp.to_owned(), name.to_owned(), user.map(str::to_owned));
-    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), false))
+    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), false))?;
+    signing("Saving the passkey's signature counter in the vault\u{2026}");
+    Ok(())
 }
 
 /// Ask the user to approve making a passkey for `rp` (stored in the entry
@@ -536,7 +750,9 @@ pub fn verify_creation(
 ) -> anyhow::Result<()> {
     let (rp, name, user) =
         (rp.to_owned(), name.to_owned(), user.map(str::to_owned));
-    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), true))
+    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), true))?;
+    signing("Storing the new passkey in the vault\u{2026}");
+    Ok(())
 }
 
 fn verify_user_here(
@@ -546,17 +762,27 @@ fn verify_user_here(
     create: bool,
 ) -> anyhow::Result<()> {
     let config = rbw::config::Config::load()?;
-    if JUST_UNLOCKED.swap(false, std::sync::atomic::Ordering::SeqCst)
-        || config.passkey_remote_skip_password
-    {
+    subject(rp, name, user);
+    if JUST_UNLOCKED.swap(false, std::sync::atomic::Ordering::SeqCst) {
         eprintln!("{}", approval_title_as(create, rp, name, user));
+        step(Step::Approve, Some("Covered by the unlock you just did"));
         return Ok(());
     }
+    if config.passkey_remote_skip_password {
+        eprintln!("{}", approval_title_as(create, rp, name, user));
+        step(
+            Step::Approve,
+            Some("Not asked: passkeyRemoteSkipPassword is on"),
+        );
+        return Ok(());
+    }
+    step(Step::Approve, None);
+    step_detail(Step::Approve, None);
     // A scan of the enrolled finger counts as the master password, as when
     // unlocking.
     let fingerprint = crate::commands::fingerprint_approval();
     notice(
-        "Passkey sign-in: approval needed",
+        &format!("{}: approval needed", request_name()),
         &format!(
             "{}\nEnter your master password{} to approve.",
             approval_title_as(create, rp, name, user),
@@ -677,6 +903,13 @@ fn describe_qr(
         parts.push("offers linking".to_owned());
     }
     parts.join(" \u{b7} ")
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// Where the QR payload of the other device comes from.
@@ -831,7 +1064,15 @@ impl UiCallback for Progress {
             style::dim("caBLE", color),
             style::uri(text, color)
         );
-        notice("Passkey sign-in", &format!("{text}\u{2026}"), false);
+        notice(request_name(), &format!("{text}\u{2026}"), false);
+        // Before the request arrives; from then on the vault's steps say
+        // how it goes.
+        if TRACK
+            .lock()
+            .is_ok_and(|track| track.current == Some(Step::Connect))
+        {
+            step_detail(Step::Connect, Some(&format!("{text}\u{2026}")));
+        }
     }
 }
 
@@ -869,7 +1110,7 @@ pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
                 "Sent to the other device. It should continue now."
             };
             notice(heading, detail, true);
-            status(heading, detail, Some(true));
+            track(|track| track.end = Some((true, detail.to_owned())));
             finish_window(true);
             flush_notices();
             Ok(())
@@ -886,7 +1127,7 @@ pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
                     )
                 );
                 notice(
-                    "Passkey sign-in cancelled",
+                    &format!("{} cancelled", request_name()),
                     "You cancelled it.",
                     true,
                 );
@@ -898,8 +1139,9 @@ pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
                 return Err(crate::commands::ChildExit(130).into());
             }
             let detail = display_text(&format!("{err:#}"));
-            notice("Passkey sign-in failed", &detail, true);
-            status("Passkey sign-in failed", &detail, Some(false));
+            let heading = format!("{} failed", request_name());
+            notice(&heading, &detail, true);
+            track(|track| track.end = Some((false, detail.clone())));
             finish_window(false);
             flush_notices();
             Err(err)
@@ -910,6 +1152,7 @@ pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
 fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
     // A camera window opens first and is the only window of the sign-in:
     // the unlock below, the choice of passkey and the approval take it over.
+    track(|track| track.camera = matches!(source, Source::Camera(_)));
     if matches!(source, Source::Camera(_)) && wants_window() {
         if let Ok(window) = rbw::unlock_ui::Preview::open(CAMERA_HINT) {
             WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
@@ -918,12 +1161,15 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
     // Unlock first, before the QR code is read: the other device only waits a
     // short while for the answer, and a locked vault fails the request.
     let was_locked = crate::commands::unlocked().is_err();
+    step(Step::Unlock, None);
     if was_locked && owns_window() {
-        status("Passkey sign-in", "Unlocking the vault\u{2026}", None);
         // Ask here, in the window; the agent's unlock (key derivation,
         // maybe a sync) runs elsewhere while the window shows it.
         let (password, totp) = crate::commands::unlock_credentials()?;
-        status("Passkey sign-in", "Unlocking the vault\u{2026}", None);
+        step(
+            Step::Unlock,
+            Some("Deriving the key and synchronizing the vault\u{2026}"),
+        );
         if password.is_some() {
             off_ui(move || crate::commands::unlock(password, totp))?;
         } else {
@@ -932,19 +1178,21 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
     } else {
         crate::commands::unlock(None, None)?;
     }
+    step_detail(Step::Unlock, (!was_locked).then_some("Already unlocked"));
     // Having just unlocked is the proof the approval would ask for again.
     JUST_UNLOCKED.store(was_locked, std::sync::atomic::Ordering::SeqCst);
     // The upstream transport traces protocol frames and QR-derived state.
     // Do not let RUST_LOG expose an active hybrid session.
     log::set_max_level(log::LevelFilter::Off);
     notice(
-        "Passkey sign-in",
+        "Passkey via QR code",
         match source {
             Source::Camera(_) => "Looking for the QR code\u{2026}",
             _ => "Reading the QR code\u{2026}",
         },
         false,
     );
+    step(Step::Scan, None);
     let url = match source {
         Source::Image(path) => crate::hybrid_qr::from_image_file(&path)?,
         Source::Camera(device) if owns_window() => {
@@ -999,11 +1247,15 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
         style::dim("QR code", color),
         style::uri(&about, color)
     );
-    status(
-        "Passkey sign-in",
-        &format!("QR code: {about}\nConnecting to the other device\u{2026}"),
-        None,
-    );
+    track(|track| {
+        track.create = matches!(
+            info.request_type,
+            CableRequestType::MakeCredential
+                | CableRequestType::DiscoverableMakeCredential
+        );
+        track.details[Step::Scan.index()] = Some(capitalized(&about));
+        track.current = Some(Step::Connect);
+    });
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async {
         let mut advertiser = Bluez {
@@ -1051,6 +1303,54 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn progress_marks_steps_and_names_creation() {
+        use super::{progress_of, Step, Track};
+        use rbw::unlock_ui::StepState::{Active, Done, Failed, Todo};
+        let mut track = Track {
+            create: false,
+            camera: true,
+            current: Some(Step::Approve),
+            details: [
+                None,
+                Some("Sign-in request".to_owned()),
+                None,
+                None,
+                None,
+            ],
+            subtitle: String::new(),
+            end: None,
+        };
+        let progress = progress_of(&track);
+        let states: Vec<_> =
+            progress.steps.iter().map(|step| step.state).collect();
+        assert_eq!(states, [Done, Done, Done, Active, Todo]);
+        assert_eq!(progress.steps[1].label, "QR code read");
+        assert_eq!(
+            progress.steps[1].detail.as_deref(),
+            Some("Sign-in request")
+        );
+        assert_eq!(progress.steps[4].short, "Sign");
+        assert_eq!(progress.title, "Signing in on the other device");
+        assert_eq!(progress.outcome, None);
+
+        track.create = true;
+        track.current = Some(Step::Sign);
+        track.end = Some((false, "the vault is locked".to_owned()));
+        let progress = progress_of(&track);
+        assert_eq!(progress.steps[4].short, "Create");
+        assert_eq!(progress.steps[4].state, Failed);
+        assert_eq!(progress.steps[4].label, "Creating the passkey");
+        assert_eq!(progress.title, "Passkey creation failed");
+        assert_eq!(progress.detail, "the vault is locked");
+
+        track.end = Some((true, "Sent".to_owned()));
+        let progress = progress_of(&track);
+        assert!(progress.steps.iter().all(|step| step.state == Done));
+        assert_eq!(progress.title, "Passkey created");
+        assert_eq!(progress.outcome, Some(true));
+    }
+
     #[test]
     fn creation_titles_say_create() {
         assert_eq!(
