@@ -404,6 +404,7 @@
                 trashed = true;
               };
               passkeyCounter = false;
+              passkeyRemoteSkipPassword = false;
               clipboard = "auto";
               clipboardClearAfter = 30;
               redact = false;
