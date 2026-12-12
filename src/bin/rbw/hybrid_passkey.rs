@@ -791,10 +791,21 @@ fn finish_window(ok: bool) {
     close_surface();
 }
 
+// A window or the full-screen interface showed the request: what it shows
+// needs no notification as well.
+static SHOWN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Show the sign-in's state on the desktop, replacing the previous state.
 /// `last` lets it fade out sooner than the ones that still have a step to go.
+/// Only when nothing else shows it: no window, no full-screen interface and
+/// no terminal (a run from a script or a key binding).
 fn notice(summary: &str, body: &str, last: bool) {
+    use std::io::IsTerminal as _;
     use std::sync::atomic::Ordering::SeqCst;
+    if SHOWN.load(SeqCst) || std::io::stderr().is_terminal() {
+        return;
+    }
     let expire = if last { 10_000 } else { 60_000 };
     let Ok(mut notifier) = NOTIFIER.lock() else {
         return;
@@ -1290,6 +1301,7 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
     match interface(&source) {
         Interface::Window => {
             if let Ok(window) = rbw::unlock_ui::Preview::open(CAMERA_HINT) {
+                SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
                 WINDOW.with(|slot| {
                     *slot.borrow_mut() = Some(Surface::Window(window));
                 });
@@ -1301,6 +1313,7 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
                 std::sync::atomic::Ordering::SeqCst,
             );
             if let Ok(screen) = rbw::unlock_ui::TuiScreen::open(CAMERA_HINT) {
+                SHOWN.store(true, std::sync::atomic::Ordering::SeqCst);
                 if let Ok(mut capture) = CAPTURE.lock() {
                     *capture = StderrCapture::start();
                 }

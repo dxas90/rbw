@@ -37,8 +37,9 @@ prompt is skipped: the password was just entered. `passkeyRemoteSkipPassword`
 `programs.rbw.settings.passkeyRemoteSkipPassword`) skips it always; it is off
 by default. The `rbw-gtk` package installs a launcher entry, "Passkey via QR
 code" (for signing in and for creating passkeys), that runs `rbw passkey remote --camera --ui gtk` (the
-camera comes from `hybridCamera`). Desktop notifications follow the sign-in
-and update in place. On an account with an enrolled fingerprint unlock (`unlock.secretService.fingerprint`), a scan of
+camera comes from `hybridCamera`). Without a window, the full-screen
+interface or a terminal (from a script or a key binding), desktop
+notifications follow the sign-in and update in place. On an account with an enrolled fingerprint unlock (`unlock.secretService.fingerprint`), a scan of
 the finger counts as the master password in that dialog, as when unlocking
 (not in SSH sessions or with `--no-fingerprint`, as for unlocking). The browser
 extension's popup offers the same Fingerprint button when a site requires user

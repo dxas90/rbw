@@ -26,7 +26,8 @@
   interval, and the QR search no longer runs on every frame.
 * The desktop notifications of `rbw passkey remote` update in place as the
   sign-in goes (looking for the QR code, connecting, waiting for approval,
-  approved or failed) instead of piling up.
+  approved or failed) instead of piling up, and come only when nothing else
+  shows it: not with the window, the full-screen interface or a terminal.
 * A launcher entry, "Passkey via QR code" (`rbw-gtk` package), for signing in
   and creating passkeys alike: it runs `rbw passkey remote --camera --ui gtk`.
 * In the GTK interface, the camera window stays open after the QR code is
