@@ -618,8 +618,11 @@ let passkeyAssumeVerified = false;
 // Settings of rbw for one item, kept as custom fields named `dev.pschmitt.rbw.<area>.<setting>` (on when "true"):
 // they sync with the item and can be set in Bitwarden's web vault too. See `item_settings.rs`.
 const ITEM_SKIP_PASSWORD = "dev.pschmitt.rbw.passkey.skipPassword";
-const ITEM_SETTINGS = [ITEM_SKIP_PASSWORD];
-function isItemSetting(field) { return ITEM_SETTINGS.includes(field?.name?.trim()); }
+// `features.*` in rbw's config: a field it does not honour is a plain custom field (no switch, not hidden).
+const defaultFeatures = { passkeySkipPasswordField: true, follows: true, links: true, keyguardCompat: { enabled: true, links: true } };
+let rbwFeatures = { ...defaultFeatures };
+const ITEM_SETTINGS = { [ITEM_SKIP_PASSWORD]: "passkeySkipPasswordField" };
+function isItemSetting(field) { const feature = ITEM_SETTINGS[field?.name?.trim()]; return !!feature && rbwFeatures[feature] !== false; }
 function itemSettingOn(fields, name) { return (fields || []).some(field => field?.name?.trim() === name && String(field.value ?? "").trim().toLowerCase() === "true"); }
 // The account has an enrolled fingerprint: a scan can verify a passkey too.
 let passkeyFingerprint = false;
@@ -627,7 +630,7 @@ async function refresh(knownStatus = null, skipList = false) {
   loading(true);
   try {
   clearVault();
-  const status = knownStatus || await request("status"); unlocked = status.unlocked; passkeyAssumeVerified = status.passkeyAssumeVerified === true; passkeyFingerprint = status.fingerprint === true;
+  const status = knownStatus || await request("status"); unlocked = status.unlocked; passkeyAssumeVerified = status.passkeyAssumeVerified === true; rbwFeatures = { ...defaultFeatures, ...(status.features || {}) }; passkeyFingerprint = status.fingerprint === true;
   renderAccounts(status.accounts || [], status.primary, preference.popupAccount, status.accountStates || [], status.accountColors);
   $("state").textContent = unlocked ? (status.merged ? t("accountsUnlockedShared", status.accountStates.filter(a => a.unlocked).length, status.accountStates.length) : t("unlockedShared")) : t("locked");
   if (remoteMode !== (status.remote === true)) {
@@ -1242,9 +1245,13 @@ async function openDetail(item, trashed = false, from) {
 // Relation fields: rbw's `dev.pschmitt.rbw.follows` (this login's password follows another login's) and
 // `dev.pschmitt.rbw.link.N` (linked items), and the ones rbw also reads: `rbw.follows` (the old name) and
 // Keyguard's item links (`keyguard.link.N`). Values are an item id or `keyguard://cipher/<uuid>`.
+// Each only while its `features.*` switch is on.
 function isRelationField(field) {
-  return (field.type === "text" || !field.type)
-    && /^(dev\.pschmitt\.rbw\.follows|rbw\.follows|(dev\.pschmitt\.rbw|keyguard)\.link\.[1-9]\d*)$/.test((field.name || "").trim())
+  const name = field.name || "";
+  const honoured = (rbwFeatures.follows !== false && /^(dev\.pschmitt\.rbw\.follows|rbw\.follows)$/.test(name))
+    || (rbwFeatures.links !== false && /^dev\.pschmitt\.rbw\.link\.[1-9]\d*$/.test(name))
+    || (rbwFeatures.links !== false && rbwFeatures.keyguardCompat?.enabled !== false && rbwFeatures.keyguardCompat?.links !== false && /^keyguard\.link\.[1-9]\d*$/.test(name));
+  return (field.type === "text" || !field.type) && honoured
     && /^\s*(keyguard:\/\/cipher\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\s*$/i.test(field.value || "");
 }
 const followStatusKeys = { in_sync: "followInSync", drifted: "followDrifted", missing_leader: "followMissing" };
@@ -1610,6 +1617,7 @@ function editItem(fresh = false, draft = null, defaults = null) {
   // rbw's own settings of the item are fields too (`dev.pschmitt.rbw.…`): known ones get a switch instead.
   $("custom-fields").replaceChildren(); for (const field of cipher.fields || []) if (!isItemSetting(field)) addCustom(field);
   $("edit-passkey-skip-password").checked = itemSettingOn(cipher.fields, ITEM_SKIP_PASSWORD);
+  $("edit-passkey-skip-password").closest(".switch-row").hidden = rbwFeatures.passkeySkipPasswordField === false;
   // Autofill exclusion is a browser preference keyed by item ID, so new items get it after saving.
   $("edit-no-autofill").checked = !!currentItem && (draft ? draft.noAutofill : Array.isArray(preference.autofillExcludedItems) && preference.autofillExcludedItems.includes(currentItem));
   $("edit-no-autofill").disabled = !currentItem;
@@ -1665,7 +1673,7 @@ function editorCipher() {
     const type = card.querySelector(".custom-type-select")?.value || "text";
     return { name, value: type === "boolean" ? String(card.querySelector(".custom-bool-input")?.checked === true) : card.querySelector(".custom-value-input")?.value || "", type };
   });
-  if ($("edit-passkey-skip-password").checked) fields.push({ name: ITEM_SKIP_PASSWORD, value: "true", type: "boolean" });
+  if (rbwFeatures.passkeySkipPasswordField !== false && $("edit-passkey-skip-password").checked) fields.push({ name: ITEM_SKIP_PASSWORD, value: "true", type: "boolean" });
   return { name: $("edit-name").value, folder: editFolder(), notes: $("edit-notes").value || null, data, fields, ...($("edit-reprompt").checked ? { reprompt: true } : {}) };
 }
 function editorDraft() { return { account: $("edit-account-row").hidden ? null : $("edit-account").value, item: currentItem, revision: editRevision, cipher: editorCipher(), removePasskeys: [...removedPasskeys], noAutofill: $("edit-no-autofill").checked }; }

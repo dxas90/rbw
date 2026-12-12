@@ -405,6 +405,15 @@
                 archived = true;
                 trashed = true;
               };
+              features = {
+                passkeySkipPasswordField = true;
+                follows = true;
+                links = true;
+                keyguardCompat = {
+                  enabled = true;
+                  links = true;
+                };
+              };
               passkeyCounter = false;
               passkeyRemoteSkipPassword = false;
               clipboard = "auto";

@@ -137,8 +137,9 @@ To skip the master password for one item's passkeys only, set the custom field
 `dev.pschmitt.rbw.passkey.skipPassword` to `true` on it, or switch on "No
 master password for passkeys" in the extension's editor (the item's Advanced
 section). It covers the browser extension and `rbw passkey remote`, also when
-the site requires user verification, and syncs with the item. See [Custom
-fields](custom-fields.md) for how rbw names such fields.
+the site requires user verification, and syncs with the item.
+`features.passkeySkipPasswordField: false` in the config makes rbw ignore the
+field everywhere. See [Special custom fields](special-custom-fields.md).
 
 ## Signature counter and authenticator ID
 

@@ -46,6 +46,8 @@ The main sections are:
   `sendClose`, `sendMoveDown`, `sendMoveUp`, `sendNew`, `sendNewFile`,
   `sendEdit`, `sendCopyLink` and `sendDelete`.
 * `hide`: `archived` and `trashed` control default list/search visibility.
+* `features`: switches for what rbw honours on items, all on by default; see
+  [Features](#features).
 * `termux.keyAlias`: the default Android Keystore alias; the
   `RBW_TERMUX_KEY_ALIAS` environment variable overrides it.
 * `fzf`: `enabled` picks ambiguous matches with fzf even without `--fzf`
@@ -118,6 +120,56 @@ The main sections are:
 Scalar settings can also be changed with dotted paths, for example
 `rbw config set pinentry.command pinentry-curses` or
 `rbw config set agent.lockTimeout 3600`.
+
+## Features
+
+The `features` block switches off things rbw does that you may not want.
+Today these are the [special custom fields](special-custom-fields.md) rbw
+honours on items: each has a switch of its own, and Keyguard's fields have a
+group with one switch for all of them. Everything is on by default, so the
+block is only needed to turn something off.
+
+```yaml
+features:
+  passkeySkipPasswordField: true
+  follows: true
+  links: true
+  keyguardCompat:
+    enabled: true
+    links: true
+```
+
+| Key | Default | Off means |
+| --- | --- | --- |
+| `passkeySkipPasswordField` | `true` | `dev.pschmitt.rbw.passkey.skipPassword` on an item is ignored: its passkeys ask for the master password like any other (unless `browser.passkeyAssumeVerified` or `passkeyRemoteSkipPassword` say otherwise). The extension's editor drops the switch. |
+| `follows` | `true` | `dev.pschmitt.rbw.follows` (and the old `rbw.follows`) is ignored: no password is copied to followers, `rbw follows` lists none, `rbw follows set` refuses. |
+| `links` | `true` | Item links are ignored and not written: rbw's `dev.pschmitt.rbw.link.N`, and Keyguard's `keyguard.link.N` too. |
+| `keyguardCompat.enabled` | `true` | None of Keyguard's fields is honoured or written, whatever the other `keyguardCompat` keys say. |
+| `keyguardCompat.links` | `true` | Keyguard's item links, `keyguard.link.N`, are ignored and not written; rbw's own links still work. |
+
+A field that is switched off is an ordinary custom field: rbw shows it in the
+list of custom fields and leaves it as it is. Each field rbw honours in the
+future gets a switch here, Keyguard's in `keyguardCompat`.
+
+Each key is an `rbw config` key; `unset` turns it back on:
+
+```shell
+rbw config set features.keyguardCompat.enabled false
+rbw config set features.passkeySkipPasswordField false
+rbw config unset features.passkeySkipPasswordField
+```
+
+In Home Manager the same block lives under `programs.rbw.settings.features`:
+
+```nix
+programs.rbw.settings.features = {
+  passkeySkipPasswordField = false;
+  keyguardCompat.enabled = false;
+};
+```
+
+The browser extension's native host reads changes within a few seconds; the
+other commands read the config each time they run.
 
 ## Profiles
 

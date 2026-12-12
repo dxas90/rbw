@@ -376,7 +376,7 @@ by" on the leader). rbw still reads the old `rbw.follows` name and Keyguard's
 links on their own; its own fields win when both are there. `rbw show`, the
 TUI and the extension list an entry's linked items and the entries linking
 to it, in place of the raw fields. All fields rbw uses are listed in
-[Custom fields](custom-fields.md).
+[Special custom fields](special-custom-fields.md).
 
 In the TUI, `F` picks the login whose password the selected one follows, or
 stops following. In the extension, an item's *Related items* section has the

@@ -84,8 +84,15 @@
   passkeys without the master password, also when the site requires user
   verification: `browser.passkeyAssumeVerified` and
   `passkeyRemoteSkipPassword` for one item. The browser extension's editor
-  shows it as a switch in the item's Advanced section. `docs/custom-fields.md`
+  shows it as a switch in the item's Advanced section. `docs/special-custom-fields.md`
   lists every custom field rbw reads or writes.
+* A `features` block in the config (and the Home Manager module) switches
+  off what rbw honours on items, all on by default:
+  `features.passkeySkipPasswordField`, `features.follows`, `features.links`
+  and `features.keyguardCompat` (`enabled` for all of Keyguard's fields,
+  `links` for its links, which also need `features.links`). A switched-off
+  field is an ordinary custom field again, and the extension's editor drops
+  its switch.
 * `rbw passkey remote --camera` can switch cameras while it looks for the
   code: a list in the window's header, `c` for the list in the full-screen
   interface (the next camera in the line preview). It offers the cameras

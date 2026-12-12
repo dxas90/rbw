@@ -64,32 +64,52 @@ fn indexed(name: &str, prefix: &str) -> Option<u32> {
     digits.parse().ok().filter(|&index| index > 0)
 }
 
-// The 1-based index of a link field (rbw's own or Keyguard's).
-fn link_field_index(name: &str) -> Option<u32> {
-    indexed(name, LINK_FIELD_PREFIX)
-        .or_else(|| indexed(name, KEYGUARD_LINK_PREFIX))
-}
-
 fn is_follows_name(name: &str) -> bool {
     name == FOLLOWS_FIELD || name == LEGACY_FOLLOWS_FIELD
 }
+
+type Features = rbw::config::FeaturesConfig;
 
 fn is_text(field: &DecryptedField) -> bool {
     matches!(field.ty, None | Some(rbw::api::FieldType::Text))
 }
 
-// Whether a field is one of the relation fields (shown as relations, not
-// as plain custom fields, by the UIs).
+// Whether a field is one of the relation fields rbw honours (shown as
+// relations, not as plain custom fields, by the UIs). A switched-off one
+// (`features.*`) is a plain field.
 pub fn is_relation_field(field: &DecryptedField) -> bool {
+    is_relation_field_with(field, &crate::item_settings::features())
+}
+
+fn is_relation_field_with(
+    field: &DecryptedField,
+    features: &Features,
+) -> bool {
     is_text(field)
         && field.name.as_deref().is_some_and(|name| {
-            (is_follows_name(name) || link_field_index(name).is_some())
+            let honoured = (features.follows && is_follows_name(name))
+                || (features.links
+                    && indexed(name, LINK_FIELD_PREFIX).is_some())
+                || (features.keyguard_links()
+                    && indexed(name, KEYGUARD_LINK_PREFIX).is_some());
+            honoured
                 && field.value.as_deref().and_then(parse_reference).is_some()
         })
 }
 
-// The entry this one's password follows: rbw's field, else its old name.
+// The entry this one's password follows: rbw's field, else its old name
+// (none when `features.follows` is off).
 pub fn follows_target(fields: &[DecryptedField]) -> Option<String> {
+    follows_target_with(fields, &crate::item_settings::features())
+}
+
+fn follows_target_with(
+    fields: &[DecryptedField],
+    features: &Features,
+) -> Option<String> {
+    if !features.follows {
+        return None;
+    }
     [FOLLOWS_FIELD, LEGACY_FOLLOWS_FIELD]
         .iter()
         .find_map(|wanted| {
@@ -104,8 +124,16 @@ pub fn follows_target(fields: &[DecryptedField]) -> Option<String> {
 }
 
 // The entries this one links to, in index order, without duplicates: rbw's
-// own links when there are any, else Keyguard's.
+// own links when there are any, else Keyguard's (each only when its
+// `features.*` switch is on).
 pub fn linked_ids(fields: &[DecryptedField]) -> Vec<String> {
+    linked_ids_with(fields, &crate::item_settings::features())
+}
+
+fn linked_ids_with(
+    fields: &[DecryptedField],
+    features: &Features,
+) -> Vec<String> {
     let under = |prefix: &str| -> Vec<(u32, String)> {
         fields
             .iter()
@@ -117,11 +145,17 @@ pub fn linked_ids(fields: &[DecryptedField]) -> Vec<String> {
             })
             .collect()
     };
-    let own = under(LINK_FIELD_PREFIX);
-    let mut links = if own.is_empty() {
+    let own = if features.links {
+        under(LINK_FIELD_PREFIX)
+    } else {
+        Vec::new()
+    };
+    let mut links = if !own.is_empty() {
+        own
+    } else if features.keyguard_links() {
         under(KEYGUARD_LINK_PREFIX)
     } else {
-        own
+        Vec::new()
     };
     links.sort_by_key(|(index, _)| *index);
     let mut ids: Vec<String> = Vec::new();
@@ -539,6 +573,7 @@ fn relation_fields(
     entry: &rbw::db::Entry,
     leader_id: Option<&str>,
 ) -> anyhow::Result<Vec<rbw::db::Field>> {
+    let features = crate::item_settings::features();
     let key = entry.key.as_deref();
     let org_id = entry.org_id.as_deref();
     let mut fields = Vec::new();
@@ -587,7 +622,9 @@ fn relation_fields(
                 })
             };
         fields.push(text_field(FOLLOWS_FIELD, leader_id)?);
-        if own.1.is_empty() {
+        // rbw's links start here: Keyguard's are copied to them, or they
+        // would stop counting once rbw's own take precedence.
+        if features.keyguard_links() && own.1.is_empty() {
             for id in &keyguard.1 {
                 own.0 += 1;
                 own.1.push(id.clone());
@@ -597,13 +634,15 @@ fn relation_fields(
                 )?);
             }
         }
-        if !own.1.iter().any(|id| id == leader_id) {
+        if features.links && !own.1.iter().any(|id| id == leader_id) {
             fields.push(text_field(
                 &format!("{LINK_FIELD_PREFIX}{}", own.0 + 1),
                 leader_id,
             )?);
         }
-        if !keyguard.1.iter().any(|id| id == leader_id) {
+        if features.keyguard_links()
+            && !keyguard.1.iter().any(|id| id == leader_id)
+        {
             fields.push(text_field(
                 &format!("{KEYGUARD_LINK_PREFIX}{}", keyguard.0 + 1),
                 &cipher_uri(leader_id),
@@ -623,6 +662,10 @@ pub fn set_follows(
     anyhow::ensure!(
         matches!(follower.data, rbw::db::EntryData::Login { .. }),
         "only a login can follow another entry's password"
+    );
+    anyhow::ensure!(
+        crate::item_settings::features().follows,
+        "following is switched off (features.follows)"
     );
     if let Some(leader) = leader {
         anyhow::ensure!(
@@ -917,5 +960,38 @@ mod tests {
         assert_eq!(linked_ids(&fields[..2]), vec![B.to_string()]);
         assert_eq!(parse_reference(&A.to_uppercase()).as_deref(), Some(A));
         assert_eq!(parse_reference("nope"), None);
+    }
+
+    #[test]
+    fn switched_off_relations_are_plain_fields() {
+        let fields = vec![
+            field(FOLLOWS_FIELD, A),
+            field("dev.pschmitt.rbw.link.1", A),
+            field("keyguard.link.1", &cipher_uri(B)),
+        ];
+        let mut features = Features {
+            follows: false,
+            ..Features::default()
+        };
+        assert_eq!(follows_target_with(&fields, &features), None);
+        assert!(!is_relation_field_with(&fields[0], &features));
+        assert_eq!(linked_ids_with(&fields, &features), vec![A.to_string()]);
+        // All of Keyguard's fields off, or only its links.
+        for (enabled, links) in [(false, true), (true, false)] {
+            features.keyguard_compat.enabled = enabled;
+            features.keyguard_compat.links = links;
+            assert_eq!(
+                linked_ids_with(&fields, &features),
+                vec![A.to_string()]
+            );
+            assert!(!is_relation_field_with(&fields[2], &features));
+        }
+        // Keyguard's links are links: off with them.
+        features.keyguard_compat =
+            rbw::config::KeyguardCompatConfig::default();
+        features.links = false;
+        assert_eq!(linked_ids_with(&fields, &features), Vec::<String>::new());
+        assert!(!is_relation_field_with(&fields[1], &features));
+        assert!(!is_relation_field_with(&fields[2], &features));
     }
 }

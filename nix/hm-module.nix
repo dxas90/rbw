@@ -814,6 +814,57 @@ let
         default = { };
         description = "Default visibility settings for archived and trashed entries.";
       };
+      features = mkOption {
+        type = types.submodule {
+          options =
+            let
+              feature =
+                description:
+                mkOption {
+                  type = types.bool;
+                  default = true;
+                  inherit description;
+                };
+            in
+            {
+              passkeySkipPasswordField = feature ''
+                Honour the item field `dev.pschmitt.rbw.passkey.skipPassword`:
+                use (or create) that item's passkeys without the master
+                password, also when the site requires user verification.
+              '';
+              follows = feature ''
+                Honour `dev.pschmitt.rbw.follows` (and the old `rbw.follows`):
+                copy a leader's new password to the entries that follow it,
+                and allow `rbw follows set`.
+              '';
+              links = feature ''
+                Honour and write item links: rbw's `dev.pschmitt.rbw.link.N`,
+                and with `keyguardCompat` Keyguard's `keyguard.link.N`.
+              '';
+              keyguardCompat = mkOption {
+                type = types.submodule {
+                  options = {
+                    enabled = feature "Honour and write Keyguard's custom fields at all.";
+                    links = feature ''
+                      Keyguard's item links, `keyguard.link.N` (also need
+                      `features.links`).
+                    '';
+                  };
+                };
+                default = { };
+                description = ''
+                  Keyguard's custom fields: `enabled` switches all of them off,
+                  each other option one field.
+                '';
+              };
+            };
+        };
+        default = { };
+        description = ''
+          Features that can be switched off, such as each custom field rbw
+          honours on items (see `docs/special-custom-fields.md`). All on by default.
+        '';
+      };
       clipboard = mkOption {
         type = types.enum [
           "auto"

@@ -1219,6 +1219,10 @@ pub struct Config {
     pub tui: TuiConfig,
     #[serde(default)]
     pub hide: HideConfig,
+    // Features that can be switched off, such as the custom fields rbw
+    // honours on items (`docs/special-custom-fields.md`). All on by default.
+    #[serde(default, skip_serializing_if = "FeaturesConfig::is_default")]
+    pub features: FeaturesConfig,
     // Default Android Keystore alias for native Termux unlocks. An explicit
     // RBW_TERMUX_KEY_ALIAS environment variable takes precedence.
     #[serde(default, skip_serializing_if = "TermuxConfig::is_default")]
@@ -1283,6 +1287,82 @@ pub fn default_tui_lock_timeout() -> u64 {
 }
 
 pub fn default_hide_archived() -> bool {
+    true
+}
+
+/// Features that can be switched off (`features.*` in the config). Each
+/// custom field rbw honours on items has one (`docs/special-custom-fields.md`).
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct FeaturesConfig {
+    /// Honour `dev.pschmitt.rbw.passkey.skipPassword` on items.
+    #[serde(default = "default_feature")]
+    pub passkey_skip_password_field: bool,
+    /// Honour `dev.pschmitt.rbw.follows` (and the old `rbw.follows`): copy
+    /// a leader's new password to the entries that follow it.
+    #[serde(default = "default_feature")]
+    pub follows: bool,
+    /// Honour and write item links: rbw's `dev.pschmitt.rbw.link.N`, and
+    /// with `keyguard_compat` Keyguard's `keyguard.link.N`.
+    #[serde(default = "default_feature")]
+    pub links: bool,
+    /// Keyguard's custom fields: all of them, or one by one.
+    #[serde(default)]
+    pub keyguard_compat: KeyguardCompatConfig,
+}
+
+/// Which of Keyguard's custom fields rbw honours and writes
+/// (`features.keyguardCompat.*`): `enabled` switches all of them off, each
+/// other switch one field.
+#[derive(
+    serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyguardCompatConfig {
+    #[serde(default = "default_feature")]
+    pub enabled: bool,
+    /// Keyguard's item links, `keyguard.link.N` (also needs
+    /// `features.links`).
+    #[serde(default = "default_feature")]
+    pub links: bool,
+}
+
+impl Default for KeyguardCompatConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            links: true,
+        }
+    }
+}
+
+impl Default for FeaturesConfig {
+    fn default() -> Self {
+        Self {
+            passkey_skip_password_field: true,
+            follows: true,
+            links: true,
+            keyguard_compat: KeyguardCompatConfig::default(),
+        }
+    }
+}
+
+impl FeaturesConfig {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Keyguard's item links: a link and a Keyguard field.
+    pub const fn keyguard_links(&self) -> bool {
+        self.links
+            && self.keyguard_compat.enabled
+            && self.keyguard_compat.links
+    }
+}
+
+const fn default_feature() -> bool {
     true
 }
 

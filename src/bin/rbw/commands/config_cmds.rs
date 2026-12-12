@@ -63,6 +63,17 @@ pub fn config_get(key: &str) -> anyhow::Result<()> {
         "termux.keyAlias" => config.termux.key_alias,
         "tui.lockTimeout" => Some(config.tui.lock_timeout.to_string()),
         "hide.archived" => Some(config.hide.archived.to_string()),
+        "features.passkeySkipPasswordField" => {
+            Some(config.features.passkey_skip_password_field.to_string())
+        }
+        "features.follows" => Some(config.features.follows.to_string()),
+        "features.links" => Some(config.features.links.to_string()),
+        "features.keyguardCompat.enabled" => {
+            Some(config.features.keyguard_compat.enabled.to_string())
+        }
+        "features.keyguardCompat.links" => {
+            Some(config.features.keyguard_compat.links.to_string())
+        }
         "hide.trashed" => Some(config.hide.trashed.to_string()),
         "fzf.enabled" => Some(config.fzf.enabled.to_string()),
         "fzf.options" => config.fzf.options,
@@ -300,6 +311,27 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                 .parse()
                 .context("failed to parse value for tui.lockTimeout")?;
         }
+        "features.passkeySkipPasswordField"
+        | "features.follows"
+        | "features.links"
+        | "features.keyguardCompat.enabled"
+        | "features.keyguardCompat.links" => {
+            let on: bool = value
+                .parse()
+                .with_context(|| format!("{key} must be true or false"))?;
+            let features = &mut config.features;
+            *match key {
+                "features.passkeySkipPasswordField" => {
+                    &mut features.passkey_skip_password_field
+                }
+                "features.follows" => &mut features.follows,
+                "features.links" => &mut features.links,
+                "features.keyguardCompat.enabled" => {
+                    &mut features.keyguard_compat.enabled
+                }
+                _ => &mut features.keyguard_compat.links,
+            } = on;
+        }
         "hide.archived" => {
             config.hide.archived = value
                 .parse()
@@ -507,6 +539,17 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         }
         "tui.lockTimeout" => {
             config.tui.lock_timeout = rbw::config::default_tui_lock_timeout();
+        }
+        "features.passkeySkipPasswordField" => {
+            config.features.passkey_skip_password_field = true;
+        }
+        "features.follows" => config.features.follows = true,
+        "features.links" => config.features.links = true,
+        "features.keyguardCompat.enabled" => {
+            config.features.keyguard_compat.enabled = true;
+        }
+        "features.keyguardCompat.links" => {
+            config.features.keyguard_compat.links = true;
         }
         "hide.archived" => {
             config.hide.archived = rbw::config::default_hide_archived();
