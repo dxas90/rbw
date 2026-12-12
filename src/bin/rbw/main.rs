@@ -2640,7 +2640,7 @@ enum Passkey {
     #[cfg(all(feature = "hybrid-passkey", target_os = "linux"))]
     #[command(
         alias = "hybrid",
-        about = "Experimental: use a vault passkey on another nearby device (QR payload on stdin, from a picture or from a camera)"
+        about = "Experimental: use or create a vault passkey for another nearby device (QR payload on stdin, from a picture or from a camera)"
     )]
     Remote {
         #[command(flatten)]

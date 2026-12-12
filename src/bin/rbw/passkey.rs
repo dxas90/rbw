@@ -762,6 +762,67 @@ pub fn hybrid_assert(
     )
 }
 
+/// Make a passkey for the other device of `rbw passkey remote`: the same
+/// registration as `rbw passkey create` (and the browser extension), into the
+/// entry `args` names, else into a new login. Returns the registration
+/// response. `options` are the request's creation options as JSON (binary
+/// fields base64url) without a challenge: the other device builds the client
+/// data itself and sends only its hash, which stands in for the challenge
+/// here. The attestation (`none`) does not depend on it.
+#[cfg(all(feature = "hybrid-passkey", target_os = "linux"))]
+pub fn hybrid_register(
+    args: &FindArgs,
+    mut options: Value,
+    client_data_hash: &[u8; 32],
+) -> anyhow::Result<Value> {
+    use base64::Engine as _;
+    commands::unlocked().context("the vault is locked")?;
+    let rp = options["rp"]["id"]
+        .as_str()
+        .context("the request names no site")?
+        .to_owned();
+    let origin = format!("https://{rp}");
+    options["challenge"] = Value::String(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(client_data_hash),
+    );
+    // Fail on a bad request before asking the user.
+    crate::browser::passkeys::relying_party(&origin, &options, true)?;
+    let user = options["user"]["name"].as_str().map(str::to_owned);
+    let entry = if args.needles.is_empty() {
+        None
+    } else {
+        actions::sync()?;
+        let db = commands::load_db()?;
+        let (entry, decrypted) = commands::find_entry(
+            &db,
+            args.needles.clone(),
+            args.user.as_deref(),
+            args.folder.as_deref(),
+            args.collection.as_deref(),
+            args.org.as_deref(),
+            args.ignorecase,
+            args.exact,
+        )?;
+        Some((entry.id, decrypted.name))
+    };
+    crate::hybrid_passkey::verify_creation(
+        &rp,
+        entry
+            .as_ref()
+            .map_or("a new login", |(_, name)| name.as_str()),
+        user.as_deref(),
+    )?;
+    match entry {
+        Some((id, _)) => crate::browser::passkeys::register_for_cli(
+            &id, None, &origin, &options,
+        ),
+        None => {
+            crate::browser::passkeys::register_new_for_cli(&origin, &options)
+        }
+    }
+}
+
 pub fn browser_confirm_counter(
     item: &str,
     rp_id: &str,

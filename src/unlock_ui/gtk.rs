@@ -288,8 +288,13 @@ impl GtkDialog {
         body.set_margin_start(24);
         body.set_margin_end(24);
         if let Some(request) = &passkey {
-            title.set_label("Passkey login requested");
-            button.set_label("Approve");
+            if request.create {
+                title.set_label("Passkey creation requested");
+                button.set_label("Create");
+            } else {
+                title.set_label("Passkey login requested");
+                button.set_label("Approve");
+            }
             body.append(&passkey_header(request));
         } else {
             body.append(&logo);

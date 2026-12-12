@@ -42,8 +42,21 @@ and update in place. On an account with an enrolled fingerprint unlock (`unlock.
 the finger counts as the master password in that dialog, as when unlocking
 (not in SSH sessions or with `--no-fingerprint`, as for unlocking). The browser
 extension's popup offers the same Fingerprint button when a site requires user
-verification. Only one sign-in is handled per invocation; registration and
-remembering a device are not supported. When several entries hold a
+verification. Only one request is handled per invocation; remembering a
+device is not supported.
+
+When the other device asks to create a passkey instead (a site's "add a
+passkey" or sign-up, with "use another device"), rbw makes one, after the
+same approval ("Create passkey for ..."): the same registration as the
+browser extension and `rbw passkey create`, stored in the login `ENTRY` names
+(refused when it already holds a passkey for the site) or, without `ENTRY`,
+in a new login for the site, then synchronized before the registration goes
+back. After reading the code, rbw says what it asks for, how old it is
+(codes expire after a few minutes), the tunnel servers the other device knows
+and whether it offers linking; the camera previews mark the code they read
+(green for a passkey request, amber for any other QR code).
+
+When several entries hold a
 passkey for the site and the site does not name one, rbw asks which one to use
 (a list in GTK, numbers in a terminal; with pinentry, name an entry). A request rbw cannot answer ends with an error and a non-zero exit
 code.

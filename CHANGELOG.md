@@ -46,7 +46,13 @@
 * After reading the QR code, `rbw passkey remote` says what it holds (sign-in
   or create request, how old the code is, the tunnel servers the other device
   knows, whether it offers linking) in the terminal and in the window, never
-  its secret. A request to create a passkey is refused right away.
+  its secret.
+* `rbw passkey remote` also creates passkeys: when the other device asks for
+  a new one (a site's "add a passkey" or "sign up" with a phone), rbw
+  registers it as the browser extension and `rbw passkey create` do, after
+  the same approval, stores it in the entry named on the command line or
+  else in a new login, synchronizes the vault and sends the registration
+  back.
 * The progress and result lines of `rbw passkey remote` are coloured.
 * The camera preview also works in a terminal that speaks the kitty graphics
   protocol (kitty, WezTerm, Ghostty), and in a window whenever there is a

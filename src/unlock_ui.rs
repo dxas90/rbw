@@ -16,6 +16,8 @@ pub struct PasskeyRequest {
     pub site: String,
     pub entry: String,
     pub user: Option<String>,
+    /// A new passkey is to be made, not an existing one used.
+    pub create: bool,
 }
 
 static PASSKEY_REQUEST: std::sync::Mutex<Option<PasskeyRequest>> =

@@ -813,6 +813,70 @@ mod tests {
         (failure.message, failure.detail)
     }
 
+    // `rbw passkey remote`: the options as the hybrid transport hands them
+    // over (no challenge; the client data hash stands in for it), the
+    // registration, and its response as the transport reads it back.
+    #[cfg(all(feature = "hybrid-passkey", target_os = "linux"))]
+    #[test]
+    fn hybrid_creation_options_register_and_convert_back() {
+        use webauthn_rs_proto::{
+            PubKeyCredParams, PublicKeyCredentialCreationOptions,
+            RegisterPublicKeyCredential, RelyingParty, User,
+        };
+        let options = PublicKeyCredentialCreationOptions {
+            rp: RelyingParty {
+                name: "Stricknani".into(),
+                id: "wolle.anika.blue".into(),
+            },
+            user: User {
+                id: vec![7; 16],
+                name: "anika".into(),
+                display_name: "Anika".into(),
+            },
+            challenge: Vec::new(),
+            pub_key_cred_params: vec![PubKeyCredParams {
+                type_: "public-key".into(),
+                alg: -7,
+            }],
+            timeout: Some(60_000),
+            exclude_credentials: Some(vec![]),
+            authenticator_selection: None,
+            hints: None,
+            attestation: None,
+            attestation_formats: None,
+            extensions: None,
+        };
+        let mut options = serde_json::to_value(&options).unwrap();
+        options["challenge"] = Value::String(B64.encode([3u8; 32]));
+        let mut vault = Fake {
+            persisted: true,
+            assume_verified: true,
+            ..Fake::default()
+        };
+        let response =
+            register_with(&mut vault, None, ORIGIN, &options, None).unwrap();
+        let credential: RegisterPublicKeyCredential =
+            serde_json::from_value(response).unwrap();
+        let Cbor::Map(attestation) = serde_cbor::from_slice(
+            credential.response.attestation_object.as_slice(),
+        )
+        .unwrap() else {
+            panic!("attestation is not a map")
+        };
+        assert_eq!(
+            attestation[&Cbor::Text("fmt".into())],
+            Cbor::Text("none".into())
+        );
+        let Cbor::Bytes(auth) = &attestation[&Cbor::Text("authData".into())]
+        else {
+            panic!("authData is not bytes")
+        };
+        assert_eq!(
+            &auth[..32],
+            sha2::Sha256::digest(b"wolle.anika.blue").as_slice()
+        );
+    }
+
     #[test]
     fn created_passkey_has_valid_attestation_and_bitwarden_storage() {
         use p256::ecdsa::signature::Verifier as _;

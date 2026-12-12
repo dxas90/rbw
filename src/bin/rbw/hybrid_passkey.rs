@@ -76,11 +76,17 @@ struct Vault {
 impl AuthenticatorBackendHashedClientData for Vault {
     fn perform_register(
         &mut self,
-        _: Vec<u8>,
-        _: PublicKeyCredentialCreationOptions,
+        hash: Vec<u8>,
+        options: PublicKeyCredentialCreationOptions,
         _: u32,
     ) -> Result<RegisterPublicKeyCredential, WebauthnCError> {
-        Err(WebauthnCError::NotSupported)
+        self.handled = true;
+        let result = self.register(hash, &options);
+        self.failed = result.is_err();
+        if result.is_ok() {
+            CREATED.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        result
     }
 
     fn perform_auth(
@@ -96,7 +102,55 @@ impl AuthenticatorBackendHashedClientData for Vault {
     }
 }
 
+// Set when the other device asked for a new passkey and got it.
+static CREATED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The registration response `rbw passkey create` prints, as the transport
+/// library wants it (it only reads the attestation object).
+fn registration(
+    response: serde_json::Value,
+) -> Result<RegisterPublicKeyCredential, WebauthnCError> {
+    serde_json::from_value(response)
+        .map_err(|_| WebauthnCError::InvalidRegistration)
+}
+
 impl Vault {
+    fn register(
+        &self,
+        hash: Vec<u8>,
+        options: &PublicKeyCredentialCreationOptions,
+    ) -> Result<RegisterPublicKeyCredential, WebauthnCError> {
+        if !valid_relying_party(&options.rp.id) {
+            return Err(WebauthnCError::InvalidRegistration);
+        }
+        let hash: [u8; 32] = hash
+            .try_into()
+            .map_err(|_| WebauthnCError::InvalidMessageLength)?;
+        let options = serde_json::to_value(options)
+            .map_err(|_| WebauthnCError::InvalidRegistration)?;
+        let args = self.args.clone();
+        let response = tokio::task::block_in_place(move || {
+            off_ui(move || passkey::hybrid_register(&args, options, &hash))
+        })
+        .map_err(|error| {
+            if was_cancelled(&error) {
+                USER_CANCELLED
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            } else {
+                eprintln!(
+                    "{} {error:#}",
+                    style::danger(
+                        "Passkey creation failed:",
+                        style::stderr_color()
+                    )
+                );
+            }
+            WebauthnCError::InvalidRegistration
+        })?;
+        registration(response)
+    }
+
     fn assert(
         &self,
         hash: Vec<u8>,
@@ -171,15 +225,26 @@ fn shorten(value: &str, max: usize) -> String {
     cut
 }
 
-/// The dialog has one line of 100 characters: the site first, then the vault
-/// entry and the account the passkey belongs to.
-fn approval_title(rp: &str, name: &str, user: Option<&str>) -> String {
+/// The dialog has one line of 100 characters: what is to be approved (using
+/// a passkey, or with `create` making one), the site, then the vault entry and
+/// the account the passkey belongs to.
+fn approval_title_as(
+    create: bool,
+    rp: &str,
+    name: &str,
+    user: Option<&str>,
+) -> String {
     let user = user
         .filter(|user| !user.is_empty())
         .map(|user| format!(" ({})", shorten(user, 22)))
         .unwrap_or_default();
     format!(
-        "Approve passkey for {} \u{b7} {}{user}",
+        "{} for {} \u{b7} {}{user}",
+        if create {
+            "Create passkey"
+        } else {
+            "Approve passkey"
+        },
         shorten(rp, 28),
         shorten(name, 22),
     )
@@ -459,19 +524,32 @@ pub fn verify_user(
 ) -> anyhow::Result<()> {
     let (rp, name, user) =
         (rp.to_owned(), name.to_owned(), user.map(str::to_owned));
-    on_ui(move || verify_user_here(&rp, &name, user.as_deref()))
+    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), false))
+}
+
+/// Ask the user to approve making a passkey for `rp` (stored in the entry
+/// `name`, for the account `user`), as `verify_user` does for using one.
+pub fn verify_creation(
+    rp: &str,
+    name: &str,
+    user: Option<&str>,
+) -> anyhow::Result<()> {
+    let (rp, name, user) =
+        (rp.to_owned(), name.to_owned(), user.map(str::to_owned));
+    on_ui(move || verify_user_here(&rp, &name, user.as_deref(), true))
 }
 
 fn verify_user_here(
     rp: &str,
     name: &str,
     user: Option<&str>,
+    create: bool,
 ) -> anyhow::Result<()> {
     let config = rbw::config::Config::load()?;
     if JUST_UNLOCKED.swap(false, std::sync::atomic::Ordering::SeqCst)
         || config.passkey_remote_skip_password
     {
-        eprintln!("{}", approval_title(rp, name, user));
+        eprintln!("{}", approval_title_as(create, rp, name, user));
         return Ok(());
     }
     // A scan of the enrolled finger counts as the master password, as when
@@ -481,7 +559,7 @@ fn verify_user_here(
         "Passkey sign-in: approval needed",
         &format!(
             "{}\nEnter your master password{} to approve.",
-            approval_title(rp, name, user),
+            approval_title_as(create, rp, name, user),
             if fingerprint.is_some() {
                 " or scan a finger"
             } else {
@@ -497,11 +575,12 @@ fn verify_user_here(
     };
     if options.mode != rbw::config::UnlockUi::Pinentry {
         // The same dialog as `rbw unlock`; it checks the password itself.
-        let title = approval_title(rp, name, user);
+        let title = approval_title_as(create, rp, name, user);
         rbw::unlock_ui::announce_passkey(rbw::unlock_ui::PasskeyRequest {
             site: display_text(rp),
             entry: display_text(name),
             user: user.map(display_text).filter(|user| !user.is_empty()),
+            create,
         });
         let validate: rbw::unlock_ui::Validator =
             std::sync::Arc::new(|password| {
@@ -519,11 +598,20 @@ fn verify_user_here(
         return Ok(());
     }
     let description = format!(
-        "Approve passkey for {}\n{} ({})\nEnter your master password{} to verify.",
+        "{} for {}\n{} ({})\nEnter your master password{} to verify.",
+        if create {
+            "Create a passkey"
+        } else {
+            "Approve passkey"
+        },
         display_text(rp),
         display_text(name),
         display_text(user.unwrap_or("no username")),
-        if fingerprint.is_some() { " or scan a finger" } else { "" }
+        if fingerprint.is_some() {
+            " or scan a finger"
+        } else {
+            ""
+        }
     );
     if let Some(desktop) = &fingerprint {
         rbw::desktop::unlock_with_pinentry(
@@ -753,29 +841,35 @@ impl UiCallback for Progress {
 pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
     match run_request(find_args, source) {
         Ok(()) => {
+            let created = CREATED.load(std::sync::atomic::Ordering::SeqCst);
+            let (line, heading) = if created {
+                (
+                    "Passkey created, stored in the vault and sent to the other device.",
+                    "Passkey created",
+                )
+            } else {
+                (
+                    "Passkey approved and sent to the other device.",
+                    "Passkey approved",
+                )
+            };
             let color = style::stderr_color();
             eprintln!(
                 "{} {}",
-                style::success(
-                    "Passkey approved and sent to the other device.",
-                    color
-                ),
+                style::success(line, color),
                 style::dim(
                     "If it does not continue, its QR code may have expired: \
                      start again with a fresh one.",
                     color
                 )
             );
-            notice(
-                "Passkey approved",
-                "Sent to the other device. It should continue now.",
-                true,
-            );
-            status(
-                "Passkey approved",
-                "Sent to the other device. It should continue now.",
-                Some(true),
-            );
+            let detail = if created {
+                "Stored in the vault and sent to the other device. It should continue now."
+            } else {
+                "Sent to the other device. It should continue now."
+            };
+            notice(heading, detail, true);
+            status(heading, detail, Some(true));
             finish_window(true);
             flush_notices();
             Ok(())
@@ -905,11 +999,6 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
         style::dim("QR code", color),
         style::uri(&about, color)
     );
-    // rbw holds passkeys but cannot make one for the other device.
-    anyhow::ensure!(
-        info.request_type == CableRequestType::GetAssertion,
-        "the other device wants to create a passkey; rbw can only sign in with one"
-    );
     status(
         "Passkey sign-in",
         &format!("QR code: {about}\nConnecting to the other device\u{2026}"),
@@ -963,6 +1052,19 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn creation_titles_say_create() {
+        assert_eq!(
+            super::approval_title_as(
+                true,
+                "example.org",
+                "a new login",
+                None
+            ),
+            "Create passkey for example.org \u{b7} a new login"
+        );
+    }
+
+    #[test]
     fn qr_description_has_what_age_and_servers_but_no_secret() {
         use std::time::{Duration, SystemTime};
         use webauthn_authenticator_rs::cable::QrInfo;
@@ -995,7 +1097,8 @@ mod tests {
 
     #[test]
     fn approval_title_names_site_entry_and_account() {
-        let title = super::approval_title(
+        let title = super::approval_title_as(
+            false,
             "www.passkeys.io",
             "Passkeys.io demo",
             Some("alice@example.org"),
@@ -1010,11 +1113,16 @@ mod tests {
     #[test]
     fn approval_title_stays_within_the_dialog_and_keeps_the_site() {
         let long = "x".repeat(300);
-        let title =
-            super::approval_title("login.example.org", &long, Some(&long));
+        let title = super::approval_title_as(
+            false,
+            "login.example.org",
+            &long,
+            Some(&long),
+        );
         assert!(title.chars().count() <= 100, "{title}");
         assert!(title.contains("login.example.org"));
-        let bare = super::approval_title("example.org", "Entry", None);
+        let bare =
+            super::approval_title_as(false, "example.org", "Entry", None);
         assert_eq!(bare, "Approve passkey for example.org \u{b7} Entry");
     }
 
