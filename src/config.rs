@@ -580,6 +580,9 @@ pub enum UnlockUi {
     #[default]
     Auto,
     Terminal,
+    /// The full-screen terminal interface: for `rbw passkey remote`, the
+    /// whole request in one screen; elsewhere the same as `Terminal`.
+    Tui,
     Gtk,
     Pinentry,
 }
@@ -592,6 +595,7 @@ impl UnlockUi {
         match self {
             Self::Auto => "auto",
             Self::Terminal => "terminal",
+            Self::Tui => "tui",
             Self::Gtk => "gtk",
             Self::Pinentry => "pinentry",
         }

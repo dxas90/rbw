@@ -278,10 +278,11 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
             config.unlock_ui = match value {
                 "auto" => rbw::config::UnlockUi::Auto,
                 "terminal" => rbw::config::UnlockUi::Terminal,
+                "tui" => rbw::config::UnlockUi::Tui,
                 "gtk" => rbw::config::UnlockUi::Gtk,
                 "pinentry" => rbw::config::UnlockUi::Pinentry,
                 _ => anyhow::bail!(
-                    "unlockUi must be auto, terminal, gtk, or pinentry"
+                    "unlockUi must be auto, terminal, tui, gtk, or pinentry"
                 ),
             }
         }

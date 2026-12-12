@@ -3,6 +3,9 @@
 #[cfg(all(target_os = "linux", feature = "gtk-ui"))]
 mod gtk;
 mod terminal;
+mod tui;
+
+pub use tui::TuiScreen;
 
 use anyhow::Context as _;
 use std::sync::Arc;
@@ -140,7 +143,12 @@ pub fn choose(
             };
             gtk::choose(heading, choices, timeout)
         }
-        crate::config::UnlockUi::Terminal => {
+        crate::config::UnlockUi::Terminal | crate::config::UnlockUi::Tui
+            if tui::hosted() =>
+        {
+            tui::choose(heading, choices)
+        }
+        crate::config::UnlockUi::Terminal | crate::config::UnlockUi::Tui => {
             choose_in_terminal(heading, choices)
         }
         _ => anyhow::bail!("this interface cannot ask for a choice"),
@@ -459,7 +467,7 @@ pub async fn setup(
     let deadline = (timeout_seconds != 0)
         .then(|| Instant::now() + Duration::from_secs(timeout_seconds));
     match options.mode {
-        crate::config::UnlockUi::Terminal => {
+        crate::config::UnlockUi::Terminal | crate::config::UnlockUi::Tui => {
             terminal::setup(options.no_echo, hint, deadline).await
         }
         #[cfg(all(target_os = "linux", feature = "gtk-ui"))]
@@ -540,6 +548,10 @@ pub fn resolve(
         } else {
             UnlockUi::Pinentry
         }
+    } else if mode == UnlockUi::Tui {
+        // For a prompt on its own, the full-screen interface is the
+        // terminal one.
+        UnlockUi::Terminal
     } else {
         mode
     };
@@ -670,7 +682,7 @@ async fn run_prompt(
         .collect();
     let server_auth = validate.is_none();
     let frontend: anyhow::Result<Box<dyn Frontend>> = match options.mode {
-        crate::config::UnlockUi::Terminal => {
+        crate::config::UnlockUi::Terminal | crate::config::UnlockUi::Tui => {
             terminal::TerminalDialog::new(options.no_echo)
                 .map(|dialog| -> Box<dyn Frontend> { Box::new(dialog) })
         }

@@ -20,8 +20,7 @@ the rest:
   until the code is in view; hold the other device's screen up to it. Without
   a device, `--camera` uses the `hybridCamera` setting (Home Manager:
   `programs.rbw.settings.hybridCamera`), else `/dev/video0`.
-  With the GTK unlock interface a small window shows the camera picture
-  while rbw looks for the code.
+  The camera picture shows while rbw looks for the code (below).
 - The `FIDO:/` payload on standard input, then end input. When started from a
   terminal, rbw asks for it in a hidden pinentry prompt instead.
 
@@ -56,9 +55,26 @@ back. After reading the code, rbw says what it asks for, how old it is
 and whether it offers linking; the camera previews mark the code they read
 (green for a passkey request, amber for any other QR code).
 
+`--ui` (default: the `unlockUi` setting) picks how the request is shown:
+
+- `tui`, the default in a terminal: one full-screen interface from the
+  unlock to the end. A strip at the top shows the steps (unlock, scan,
+  connect, approve, then sign or create); the camera picture is drawn with
+  kitty graphics where the terminal has them, else with coloured half
+  blocks; the password prompt, the approval and the choice of passkey are
+  drawn in the same screen; then a checklist says what each step is doing.
+  `q`, Escape or Ctrl+C cancels. What rbw prints meanwhile is printed once
+  the screen is gone.
+- `gtk`, the default with a display and no terminal: the same in one
+  window, which the launcher entry opens.
+- `terminal`: lines on stderr, the prompts on their own, and the camera
+  picture below the cursor in a terminal with kitty graphics.
+- `pinentry`: lines and pinentry prompts.
+
 When several entries hold a
 passkey for the site and the site does not name one, rbw asks which one to use
-(a list in GTK, numbers in a terminal; with pinentry, name an entry). A request rbw cannot answer ends with an error and a non-zero exit
+(a list in GTK and in the full-screen interface, numbers in a terminal; with
+pinentry, name an entry). A request rbw cannot answer ends with an error and a non-zero exit
 code.
 
 Passkeys (WebAuthn/FIDO2 credentials) synced onto a login item are fully

@@ -199,14 +199,22 @@ pub fn from_image_file(path: &Path) -> anyhow::Result<Zeroizing<String>> {
 pub enum Preview {
     Window(rbw::unlock_ui::Preview),
     Kitty(KittyPreview),
+    /// The full-screen terminal interface, with kitty graphics drawn into it
+    /// when the terminal has them, else half blocks.
+    Screen(rbw::unlock_ui::TuiScreen, Option<KittyPreview>),
 }
 
 impl Preview {
-    /// The window, to keep it for the rest of the sign-in; a terminal preview
-    /// ends here instead.
-    pub fn into_window(self) -> Option<rbw::unlock_ui::Preview> {
+    /// The window or screen, to keep it for the rest of the sign-in; a
+    /// terminal preview ends here instead.
+    pub fn into_surface(self) -> Option<crate::hybrid_passkey::Surface> {
         match self {
-            Self::Window(window) => Some(window),
+            Self::Window(window) => {
+                Some(crate::hybrid_passkey::Surface::Window(window))
+            }
+            Self::Screen(screen, _) => {
+                Some(crate::hybrid_passkey::Surface::Screen(screen))
+            }
             Self::Kitty(_) => None,
         }
     }
@@ -219,6 +227,19 @@ impl Preview {
                 picture.as_raw(),
             ),
             Self::Kitty(kitty) => kitty.show(picture),
+            Self::Screen(screen, Some(kitty)) => {
+                screen.tick()?;
+                kitty.show_at(picture, screen.picture_cells())
+            }
+            Self::Screen(screen, None) => {
+                let (_, _, columns, rows) = screen.picture_cells();
+                let small = imageops::thumbnail(
+                    picture,
+                    u32::from(columns.max(1)),
+                    u32::from(rows.max(1)) * 2,
+                );
+                screen.show(small.width(), small.height(), small.as_raw())
+            }
         }
     }
 }
@@ -237,6 +258,9 @@ pub struct KittyPreview {
     layer: i32,
     // The terminal settings from before echo was switched off.
     settings: Option<rustix::termios::Termios>,
+    // Drawn into the full-screen interface: through the terminal itself
+    // (stderr is not the terminal then), at a place it gives.
+    tty: Option<std::fs::File>,
 }
 
 const SEARCH_INTERVAL: Duration = Duration::from_millis(200);
@@ -337,7 +361,60 @@ impl KittyPreview {
             shown: 0,
             layer: 0,
             settings,
+            tty: None,
         })
+    }
+
+    /// For the full-screen interface: pictures go to the terminal at the
+    /// place `show_at` is given; keys and the screen are the interface's.
+    /// Check `available` before stderr stops being the terminal.
+    pub fn embedded() -> Option<Self> {
+        let tty = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/tty")
+            .ok()?;
+        Some(Self {
+            last: None,
+            tmux: graphics_path()?,
+            shown: 0,
+            layer: 0,
+            settings: None,
+            tty: Some(tty),
+        })
+    }
+
+    /// The stream the graphics commands go to.
+    fn out(&self) -> Box<dyn std::io::Write + '_> {
+        match &self.tty {
+            Some(tty) => Box::new(tty),
+            None => Box::new(std::io::stderr().lock()),
+        }
+    }
+
+    /// Draw `picture` into the cells `(column, row, width, height)`, as
+    /// large as fits there with its shape kept (a cell is about twice as
+    /// tall as wide).
+    fn show_at(
+        &mut self,
+        picture: &RgbImage,
+        (column, row, width, height): (u16, u16, u16, u16),
+    ) -> anyhow::Result<()> {
+        use std::io::Write as _;
+        if width == 0 || height == 0 || picture.width() == 0 {
+            return Ok(());
+        }
+        let (w, h) =
+            (u64::from(picture.width()), u64::from(picture.height()));
+        let columns =
+            u64::from(width).min(u64::from(height) * 2 * w / h).max(1);
+        let rows = (columns * h / (w * 2)).clamp(1, u64::from(height));
+        let columns = u16::try_from(columns).unwrap_or(width);
+        let rows = u16::try_from(rows).unwrap_or(height);
+        let left = column + (width - columns) / 2;
+        let top = row + (height - rows) / 2;
+        // The place is set before each picture; `C=1` keeps the cursor.
+        write!(self.out(), "\x1b[{};{}H", top + 1, left + 1)?;
+        self.place(picture, u32::from(columns), rows, false)
     }
 
     /// One graphics command (an APC sequence), wrapped for tmux when needed.
@@ -387,9 +464,21 @@ impl KittyPreview {
     }
 
     fn show(&mut self, picture: &RgbImage) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.cancelled(), "camera scan cancelled");
+        self.place(picture, KITTY_COLUMNS, KITTY_ROWS, true)
+    }
+
+    /// Send one picture, `columns` × `rows` cells large, from the cursor
+    /// (`saved`: from the place saved when the preview opened).
+    fn place(
+        &mut self,
+        picture: &RgbImage,
+        columns: u32,
+        rows: u16,
+        saved: bool,
+    ) -> anyhow::Result<()> {
         use base64::Engine as _;
         use std::io::Write as _;
-        anyhow::ensure!(!self.cancelled(), "camera scan cancelled");
         let interval = if self.tmux {
             KITTY_INTERVAL_TMUX
         } else {
@@ -410,9 +499,12 @@ impl KittyPreview {
         packed.write_all(rgb)?;
         let data = base64::engine::general_purpose::STANDARD
             .encode(packed.finish()?);
-        let mut err = std::io::stderr().lock();
-        // Back to the saved place, wherever the cursor wandered off to.
-        err.write_all(b"\x1b8")?;
+        // All of it in one write.
+        let mut err = Vec::with_capacity(data.len() + 512);
+        if saved {
+            // Back to the saved place, wherever the cursor wandered off to.
+            err.write_all(b"\x1b8")?;
+        }
         let id = if self.shown == 1 { 2 } else { 1 };
         self.layer += 1;
         let layer = self.layer;
@@ -422,7 +514,7 @@ impl KittyPreview {
             let control = if index == 0 {
                 format!(
                     "a=T,f=24,s={},v={},i={id},p=1,z={layer},o=z,\
-                     c={KITTY_COLUMNS},r={KITTY_ROWS},C=1,q=2,m={more}",
+                     c={columns},r={rows},C=1,q=2,m={more}",
                     small.width(),
                     small.height(),
                 )
@@ -440,7 +532,9 @@ impl KittyPreview {
             )?;
         }
         self.shown = id;
-        err.flush()?;
+        let mut out = self.out();
+        out.write_all(&err)?;
+        out.flush()?;
         Ok(())
     }
 }
@@ -448,14 +542,20 @@ impl KittyPreview {
 impl Drop for KittyPreview {
     fn drop(&mut self) {
         use std::io::Write as _;
-        let mut err = std::io::stderr().lock();
-        let _ = err.write_all(b"\x1b8");
+        let mut err = Vec::new();
+        if self.tty.is_none() {
+            err.extend_from_slice(b"\x1b8");
+        }
         for id in [1, 2] {
             let _ =
                 self.command(&mut err, &format!("a=d,d=I,i={id},q=2"), b"");
         }
-        let _ = write!(err, "\x1b[{KITTY_ROWS}B\r");
-        let _ = err.flush();
+        if self.tty.is_none() {
+            let _ = write!(err, "\x1b[{KITTY_ROWS}B\r");
+        }
+        let mut out = self.out();
+        let _ = out.write_all(&err);
+        let _ = out.flush();
         if let Some(settings) = &self.settings {
             // What was typed meanwhile is not for the shell.
             let _ = rustix::termios::tcflush(

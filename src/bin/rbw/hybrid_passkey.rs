@@ -333,10 +333,125 @@ fn was_cancelled(error: &anyhow::Error) -> bool {
         .any(|cause| cause.to_string().to_lowercase().contains("cancel"))
 }
 
+/// Where the request is shown for its whole length: the GTK window, or the
+/// full-screen terminal interface.
+pub enum Surface {
+    Window(rbw::unlock_ui::Preview),
+    Screen(rbw::unlock_ui::TuiScreen),
+}
+
+impl Surface {
+    fn progress(&mut self, progress: &rbw::unlock_ui::Progress) {
+        match self {
+            Self::Window(window) => window.progress(progress),
+            Self::Screen(screen) => screen.progress(progress),
+        }
+    }
+
+    /// Keep it responsive. Fails once the user closed or cancelled it.
+    fn tick(&mut self) -> anyhow::Result<()> {
+        match self {
+            Self::Window(window) => window.tick(),
+            Self::Screen(screen) => screen.tick(),
+        }
+    }
+
+    fn linger(&mut self, duration: Duration) {
+        match self {
+            Self::Window(window) => window.linger(duration),
+            Self::Screen(screen) => screen.linger(duration),
+        }
+    }
+
+    /// The camera's pictures go here next.
+    fn into_preview(self) -> crate::hybrid_qr::Preview {
+        match self {
+            Self::Window(mut window) => {
+                window.camera();
+                crate::hybrid_qr::Preview::Window(window)
+            }
+            Self::Screen(mut screen) => {
+                let kitty = GRAPHICS
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .then(crate::hybrid_qr::KittyPreview::embedded)
+                    .flatten();
+                screen.camera(kitty.is_some());
+                crate::hybrid_qr::Preview::Screen(screen, kitty)
+            }
+        }
+    }
+}
+
+// The terminal draws kitty graphics: checked before stderr is captured.
+static GRAPHICS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// What is written to stderr while the full-screen interface is up would
+/// land in it: it goes to a pipe instead and is written out once the screen
+/// is gone, as a record of the request.
+struct StderrCapture {
+    saved: std::os::fd::OwnedFd,
+    reader: Option<std::thread::JoinHandle<Vec<u8>>>,
+}
+
+impl StderrCapture {
+    fn start() -> Option<Self> {
+        use std::io::Read as _;
+        use std::os::fd::{AsRawFd as _, FromRawFd as _};
+        let (read, write) = rustix::pipe::pipe().ok()?;
+        // SAFETY: dup only duplicates the open stderr descriptor.
+        let saved = unsafe { libc::dup(libc::STDERR_FILENO) };
+        if saved < 0 {
+            return None;
+        }
+        // SAFETY: `saved` is a fresh descriptor this guard now owns.
+        let saved = unsafe { std::os::fd::OwnedFd::from_raw_fd(saved) };
+        // SAFETY: both descriptors are open; stderr now points at the pipe.
+        if unsafe { libc::dup2(write.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
+            return None;
+        }
+        drop(write);
+        let reader = std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = std::fs::File::from(read).read_to_end(&mut text);
+            text
+        });
+        Some(Self {
+            saved,
+            reader: Some(reader),
+        })
+    }
+}
+
+impl Drop for StderrCapture {
+    fn drop(&mut self) {
+        use std::io::Write as _;
+        use std::os::fd::AsRawFd as _;
+        let _ = std::io::stderr().flush();
+        // SAFETY: both descriptors are open; this also closes the pipe's
+        // last writer, so the reader sees its end.
+        unsafe { libc::dup2(self.saved.as_raw_fd(), libc::STDERR_FILENO) };
+        if let Some(text) = self.reader.take().and_then(|r| r.join().ok()) {
+            let _ = std::io::stderr().write_all(&text);
+        }
+    }
+}
+
+static CAPTURE: std::sync::Mutex<Option<StderrCapture>> =
+    std::sync::Mutex::new(None);
+
+/// Close the window or screen, and give stderr back.
+fn close_surface() {
+    WINDOW.with(|window| window.borrow_mut().take());
+    if let Ok(mut capture) = CAPTURE.lock() {
+        capture.take();
+    }
+}
+
 thread_local! {
     // The window that showed the camera's pictures, kept for the whole
     // sign-in: it lives on the thread that runs the sign-in.
-    static WINDOW: std::cell::RefCell<Option<rbw::unlock_ui::Preview>> =
+    static WINDOW: std::cell::RefCell<Option<Surface>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -625,8 +740,8 @@ fn off_ui<T: Send + 'static>(
         apply_status();
         let open = WINDOW.with(|window| {
             window
-                .borrow()
-                .as_ref()
+                .borrow_mut()
+                .as_mut()
                 .is_none_or(|window| window.tick().is_ok())
         });
         if !open {
@@ -655,8 +770,8 @@ async fn keep_window_alive() {
         apply_status();
         let open = WINDOW.with(|window| {
             window
-                .borrow()
-                .as_ref()
+                .borrow_mut()
+                .as_mut()
                 .is_none_or(|window| window.tick().is_ok())
         });
         if !open {
@@ -669,9 +784,11 @@ async fn keep_window_alive() {
 /// close it.
 fn finish_window(ok: bool) {
     apply_status();
-    if let Some(window) = WINDOW.with(|window| window.borrow_mut().take()) {
+    if let Some(mut window) = WINDOW.with(|window| window.borrow_mut().take())
+    {
         window.linger(Duration::from_secs(if ok { 2 } else { 8 }));
     }
+    close_surface();
 }
 
 /// Show the sign-in's state on the desktop, replacing the previous state.
@@ -973,22 +1090,39 @@ fn open_preview() -> Option<crate::hybrid_qr::Preview> {
 const CAMERA_HINT: &str =
     "Hold the other device's screen with the QR code up to the camera.";
 
-/// Whether the camera preview will be a window: then it opens before the
-/// unlock, which takes it over. A terminal preview opens after the unlock,
-/// whose prompt it would otherwise draw over.
-fn wants_window() -> bool {
+/// How the request is shown.
+enum Interface {
+    /// The GTK window, from before the unlock to the end.
+    Window,
+    /// The full-screen terminal interface, likewise.
+    Screen,
+    /// Lines on stderr, the prompts on their own, and maybe a camera
+    /// preview (kitty graphics, or a window) while scanning.
+    Lines,
+}
+
+/// `--ui gtk` (or `auto` with a display and no terminal) shows a camera
+/// scan in a window; `--ui tui` (or `auto` in a terminal) shows the request
+/// in the full-screen terminal interface; `terminal` and `pinentry` print
+/// lines. A payload read from stdin always comes with lines.
+fn interface(source: &Source) -> Interface {
     use rbw::config::UnlockUi;
+    use std::io::IsTerminal as _;
     let Ok(config) = rbw::config::Config::load() else {
-        return false;
+        return Interface::Lines;
     };
     let display = std::env::var_os("WAYLAND_DISPLAY").is_some()
         || std::env::var_os("DISPLAY").is_some();
+    let terminal =
+        std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let camera = matches!(source, Source::Camera(_));
+    let screen = !matches!(source, Source::Prompt);
     match ui_mode(&config) {
-        UnlockUi::Gtk => true,
-        UnlockUi::Auto => {
-            display && !crate::hybrid_qr::KittyPreview::available(false)
-        }
-        _ => false,
+        UnlockUi::Gtk if camera => Interface::Window,
+        UnlockUi::Tui if screen => Interface::Screen,
+        UnlockUi::Auto if terminal && screen => Interface::Screen,
+        UnlockUi::Auto if !terminal && camera && display => Interface::Window,
+        _ => Interface::Lines,
     }
 }
 
@@ -1132,7 +1266,7 @@ pub fn run(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
                     true,
                 );
                 // The window just goes.
-                WINDOW.with(|window| window.borrow_mut().take());
+                close_surface();
                 flush_notices();
                 // Already said; the exit status is the usual one for an
                 // interrupt, and main prints nothing more.
@@ -1153,10 +1287,29 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
     // A camera window opens first and is the only window of the sign-in:
     // the unlock below, the choice of passkey and the approval take it over.
     track(|track| track.camera = matches!(source, Source::Camera(_)));
-    if matches!(source, Source::Camera(_)) && wants_window() {
-        if let Ok(window) = rbw::unlock_ui::Preview::open(CAMERA_HINT) {
-            WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
+    match interface(&source) {
+        Interface::Window => {
+            if let Ok(window) = rbw::unlock_ui::Preview::open(CAMERA_HINT) {
+                WINDOW.with(|slot| {
+                    *slot.borrow_mut() = Some(Surface::Window(window));
+                });
+            }
         }
+        Interface::Screen => {
+            GRAPHICS.store(
+                crate::hybrid_qr::KittyPreview::available(false),
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            if let Ok(screen) = rbw::unlock_ui::TuiScreen::open(CAMERA_HINT) {
+                if let Ok(mut capture) = CAPTURE.lock() {
+                    *capture = StderrCapture::start();
+                }
+                WINDOW.with(|slot| {
+                    *slot.borrow_mut() = Some(Surface::Screen(screen));
+                });
+            }
+        }
+        Interface::Lines => {}
     }
     // Unlock first, before the QR code is read: the other device only waits a
     // short while for the answer, and a locked vault fails the request.
@@ -1197,18 +1350,17 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
         Source::Image(path) => crate::hybrid_qr::from_image_file(&path)?,
         Source::Camera(device) if owns_window() => {
             eprintln!("Hold the QR code in front of {device}...");
-            let mut window = WINDOW
+            let window = WINDOW
                 .with(|slot| slot.borrow_mut().take())
                 .context("the sign-in window is gone")?;
-            window.camera();
-            let mut preview = crate::hybrid_qr::Preview::Window(window);
+            let mut preview = window.into_preview();
             let url = crate::hybrid_qr::from_camera(
                 &device,
                 CAMERA_TIMEOUT,
                 Some(&mut preview),
             );
             // Back first: a cancelled scan ends with the window as well.
-            if let Some(window) = preview.into_window() {
+            if let Some(window) = preview.into_surface() {
                 WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
             }
             url?
@@ -1224,7 +1376,7 @@ fn run_request(find_args: FindArgs, source: Source) -> anyhow::Result<()> {
             // A window stays for the rest of the sign-in and shows how it
             // goes; a terminal preview ends here.
             if let Some(window) =
-                preview.and_then(crate::hybrid_qr::Preview::into_window)
+                preview.and_then(crate::hybrid_qr::Preview::into_surface)
             {
                 WINDOW.with(|slot| *slot.borrow_mut() = Some(window));
             }

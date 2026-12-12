@@ -54,6 +54,14 @@
   else in a new login, synchronizes the vault and sends the registration
   back.
 * The progress and result lines of `rbw passkey remote` are coloured.
+* `rbw passkey remote --ui tui`, the default in a terminal: the whole
+  request in one full-screen terminal interface, like the GTK window: the
+  strip of steps, the camera picture (kitty graphics where the terminal has
+  them, else coloured half blocks), the password prompt, the approval and
+  the choice of passkey in the same screen, then the checklist and the end.
+  What rbw prints meanwhile comes once the screen is gone. `--ui terminal`
+  keeps the lines and separate prompts. `unlockUi` accepts `tui` (for an
+  unlock on its own, the same as `terminal`; Home Manager too).
 * The GTK window of `rbw passkey remote` shows its steps (unlock, scan,
   connect, approve, then sign or create) as a strip above the camera and the
   dialogs, and as a checklist with what each step is doing once the camera

@@ -707,11 +707,17 @@ let
         type = types.enum [
           "auto"
           "terminal"
+          "tui"
           "gtk"
           "pinentry"
         ];
         default = "auto";
-        description = "Unlock interface. GTK requires an rbw build with the gtk-ui feature.";
+        description = ''
+          Unlock interface. GTK requires an rbw build with the gtk-ui
+          feature. `tui` is the full-screen terminal interface: for
+          `rbw passkey remote` the whole request in one screen, elsewhere the
+          same as `terminal`.
+        '';
       };
 
       pinentry = mkOption {

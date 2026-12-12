@@ -2657,7 +2657,7 @@ enum Passkey {
         #[arg(
             long,
             value_enum,
-            help = "Choose the interface for the approval dialog, the entry list and the camera preview (default: the unlockUi setting)"
+            help = "Choose the interface: tui (full screen, the default in a terminal), gtk (a window), terminal (lines and prompts) or pinentry (default: the unlockUi setting)"
         )]
         ui: Option<rbw::config::UnlockUi>,
         #[arg(

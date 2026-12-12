@@ -27,14 +27,14 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize as _, Zeroizing};
 
-const BG: Color = Color::Rgb(13, 17, 27);
-const CARD: Color = Color::Rgb(21, 27, 42);
-const BORDER: Color = Color::Rgb(45, 57, 79);
-const ACCENT: Color = Color::Rgb(181, 154, 255);
-const INK: Color = Color::Rgb(232, 238, 249);
-const MUTED: Color = Color::Rgb(149, 163, 187);
+pub(super) const BG: Color = Color::Rgb(13, 17, 27);
+pub(super) const CARD: Color = Color::Rgb(21, 27, 42);
+pub(super) const BORDER: Color = Color::Rgb(45, 57, 79);
+pub(super) const ACCENT: Color = Color::Rgb(181, 154, 255);
+pub(super) const INK: Color = Color::Rgb(232, 238, 249);
+pub(super) const MUTED: Color = Color::Rgb(149, 163, 187);
 const CYAN: Color = Color::Rgb(113, 220, 229);
-const ERROR: Color = Color::Rgb(255, 154, 166);
+pub(super) const ERROR: Color = Color::Rgb(255, 154, 166);
 
 // The pixel-art crab of the logo: one char per pixel, two pixel rows per
 // terminal row (half blocks). `.` is transparent.
@@ -241,12 +241,12 @@ impl TerminalDialog {
             state,
             mouse_capture: false,
         };
-        execute!(
-            dialog.terminal.backend_mut(),
-            EnterAlternateScreen,
-            EnableBracketedPaste,
-            Hide
-        )?;
+        // In a passkey request's screen, the dialog draws into that screen
+        // and leaves it as it found it.
+        if !super::tui::hosted() {
+            execute!(dialog.terminal.backend_mut(), EnterAlternateScreen)?;
+        }
+        execute!(dialog.terminal.backend_mut(), EnableBracketedPaste, Hide)?;
         execute!(
             dialog.terminal.backend_mut(),
             ratatui::crossterm::terminal::Clear(
@@ -410,6 +410,9 @@ impl Frontend for TerminalDialog {
         let issue = self.state.issue;
         self.terminal.draw(|frame| {
             draw(frame, view, mask, issue);
+            if super::tui::hosted() {
+                super::tui::draw_hosted_strip(frame);
+            }
         })?;
         Ok(())
     }
@@ -689,12 +692,18 @@ impl Drop for TerminalDialog {
             let _ =
                 execute!(self.terminal.backend_mut(), DisableMouseCapture);
         }
-        let _ = execute!(
-            self.terminal.backend_mut(),
-            DisableBracketedPaste,
-            Show,
-            LeaveAlternateScreen
-        );
+        if super::tui::hosted() {
+            let _ =
+                execute!(self.terminal.backend_mut(), DisableBracketedPaste);
+            super::tui::repaint_later();
+        } else {
+            let _ = execute!(
+                self.terminal.backend_mut(),
+                DisableBracketedPaste,
+                Show,
+                LeaveAlternateScreen
+            );
+        }
         // SAFETY: original belongs to this live TTY. Flush pending keystrokes
         // so they cannot be echoed into the shell after cancellation.
         unsafe {
