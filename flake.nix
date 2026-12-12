@@ -268,8 +268,8 @@
                 install -Dm644 ${
                   pkgs.makeDesktopItem {
                     name = "org.rbw.PasskeyRemote";
-                    desktopName = "Passkey sign-in from another device";
-                    comment = "Hold the QR code of another device up to the camera and approve the passkey with rbw";
+                    desktopName = "Passkey via QR code";
+                    comment = "Sign in or create a passkey on another device: hold its QR code up to the camera and approve with rbw";
                     exec = "rbw passkey remote --camera --ui gtk";
                     icon = "rbw";
                     categories = [
@@ -281,6 +281,8 @@
                       "webauthn"
                       "qr"
                       "hybrid"
+                      "sign in"
+                      "create"
                     ];
                     terminal = false;
                   }

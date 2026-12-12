@@ -35,8 +35,8 @@ account. When the vault was locked and rbw unlocked it for this run, that
 prompt is skipped: the password was just entered. `passkeyRemoteSkipPassword`
 (`rbw config set passkeyRemoteSkipPassword true`; Home Manager:
 `programs.rbw.settings.passkeyRemoteSkipPassword`) skips it always; it is off
-by default. The `rbw-gtk` package installs a launcher entry, "Passkey sign-in
-from another device", that runs `rbw passkey remote --camera --ui gtk` (the
+by default. The `rbw-gtk` package installs a launcher entry, "Passkey via QR
+code" (for signing in and for creating passkeys), that runs `rbw passkey remote --camera --ui gtk` (the
 camera comes from `hybridCamera`). Desktop notifications follow the sign-in
 and update in place. On an account with an enrolled fingerprint unlock (`unlock.secretService.fingerprint`), a scan of
 the finger counts as the master password in that dialog, as when unlocking

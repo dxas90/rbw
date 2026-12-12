@@ -26,8 +26,8 @@
 * The desktop notifications of `rbw passkey remote` update in place as the
   sign-in goes (looking for the QR code, connecting, waiting for approval,
   approved or failed) instead of piling up.
-* A launcher entry, "Passkey sign-in from another device" (`rbw-gtk`
-  package): it runs `rbw passkey remote --camera --ui gtk`.
+* A launcher entry, "Passkey via QR code" (`rbw-gtk` package), for signing in
+  and creating passkeys alike: it runs `rbw passkey remote --camera --ui gtk`.
 * In the GTK interface, the camera window stays open after the QR code is
   read and shows how the sign-in goes (connecting, waiting for approval,
   approved or failed); Cancel or closing it stops the sign-in.
