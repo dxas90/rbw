@@ -744,9 +744,13 @@ pub struct Preview {
     done_detail: gtk::Label,
     hint: gtk::Label,
     cancel_button: gtk::Button,
+    // Goes on with the next camera; shown when there is one.
+    switch_button: gtk::Button,
+    switchable: bool,
     cancel: Rc<Cell<bool>>,
     // What the camera page says, to show again when it comes back.
     camera_hint: String,
+    camera_label: Option<String>,
 }
 
 /// One step in the checklist: its mark (to do, a spinner, done, failed),
@@ -847,6 +851,12 @@ impl Preview {
         header.set_show_title_buttons(false);
         let cancel_button = gtk::Button::with_label("Cancel");
         header.pack_start(&cancel_button);
+        let switch_button =
+            gtk::Button::from_icon_name("camera-switch-symbolic");
+        switch_button.set_tooltip_text(Some("Switch camera"));
+        switch_button.set_visible(false);
+        switch_button.connect_clicked(|_| super::request_camera_switch());
+        header.pack_end(&switch_button);
         window.set_titlebar(Some(&header));
         let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
         // The steps; empty and hidden until the first one is known.
@@ -977,20 +987,42 @@ impl Preview {
             done_detail,
             hint: label,
             cancel_button,
+            switch_button,
+            switchable: false,
             cancel,
             camera_hint: hint.to_owned(),
+            camera_label: None,
         })
     }
 
     /// Show the camera's pictures again, after a state (the window can open
     /// on the unlock, before the camera starts).
     pub fn camera(&mut self) {
-        self.hint.set_text(&self.camera_hint);
+        self.hint.set_text(&self.camera_text());
         self.hint.set_visible(true);
+        self.switch_button.set_visible(self.switchable);
         self.cancel_button.set_label("Cancel");
         self.stack.set_visible_child_name("camera");
         self.strip.set_visible(!self.cells.is_empty());
         pump();
+    }
+
+    /// Name the camera in use; `switchable`: the header offers the next.
+    pub fn set_camera(&mut self, label: &str, switchable: bool) {
+        self.camera_label = Some(label.to_owned());
+        self.switchable = switchable;
+        if self.stack.visible_child_name().as_deref() == Some("camera") {
+            self.hint.set_text(&self.camera_text());
+            self.switch_button.set_visible(switchable);
+        }
+        pump();
+    }
+
+    fn camera_text(&self) -> String {
+        self.camera_label.as_ref().map_or_else(
+            || self.camera_hint.clone(),
+            |label| format!("{}\n{label}", self.camera_hint),
+        )
     }
 
     /// Show where the sign-in stands: the strip of steps, and in place of
@@ -1061,6 +1093,7 @@ impl Preview {
         // dialogs.
         self.strip.set_visible(false);
         self.hint.set_visible(false);
+        self.switch_button.set_visible(false);
         self.cancel_button.set_label(if progress.outcome.is_none() {
             "Cancel"
         } else {

@@ -2,10 +2,26 @@
 //! Password input has no Debug implementation and is kept in locked memory.
 #[cfg(all(target_os = "linux", feature = "gtk-ui"))]
 mod gtk;
+mod placeholder;
 mod terminal;
 mod tui;
 
 pub use tui::TuiScreen;
+
+// The user asked for the next camera (`c` in the terminal, the window's
+// button); the camera loop takes it.
+static CAMERA_SWITCH: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Ask the camera scan to go on with the next camera.
+pub fn request_camera_switch() {
+    CAMERA_SWITCH.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether the user asked for the next camera since the last call.
+pub fn take_camera_switch() -> bool {
+    CAMERA_SWITCH.swap(false, std::sync::atomic::Ordering::SeqCst)
+}
 
 use anyhow::Context as _;
 use std::sync::Arc;
@@ -111,6 +127,10 @@ impl Preview {
     }
 
     pub fn camera(&mut self) {
+        match self.0 {}
+    }
+
+    pub fn set_camera(&mut self, _label: &str, _switchable: bool) {
         match self.0 {}
     }
 }

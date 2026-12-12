@@ -219,6 +219,15 @@ impl Preview {
         }
     }
 
+    /// Name the camera in use; `switchable`: there is another one.
+    fn set_camera(&mut self, label: &str, switchable: bool) {
+        match self {
+            Self::Window(window) => window.set_camera(label, switchable),
+            Self::Screen(screen, _) => screen.set_camera(label, switchable),
+            Self::Kitty(_) => {}
+        }
+    }
+
     fn show(&mut self, picture: &RgbImage) -> anyhow::Result<()> {
         match self {
             Self::Window(window) => window.show(
@@ -228,8 +237,12 @@ impl Preview {
             ),
             Self::Kitty(kitty) => kitty.show(picture),
             Self::Screen(screen, Some(kitty)) => {
-                screen.tick()?;
-                kitty.show_at(picture, screen.picture_cells())
+                if let Some((id, cells)) =
+                    kitty.show_at(picture, screen.picture_cells())?
+                {
+                    screen.placeholder(id, cells);
+                }
+                screen.tick()
             }
             Self::Screen(screen, None) => {
                 let (_, _, columns, rows) = screen.picture_cells();
@@ -261,7 +274,16 @@ pub struct KittyPreview {
     // Drawn into the full-screen interface: through the terminal itself
     // (stderr is not the terminal then), at a place it gives.
     tty: Option<std::fs::File>,
+    // Through tmux into the full-screen interface: the pictures are sent as
+    // virtual placements and the interface draws Unicode placeholders where
+    // they go. tmux moves the real cursor as it likes, so a picture placed
+    // at the cursor would land anywhere on the screen.
+    placeholders: bool,
 }
+
+// Picture ids for placeholders: their cells' colour is the id, from the
+// 256-colour palette, past the 16 colours tmux may turn into others.
+const PLACEHOLDER_IDS: [u8; 2] = [40, 41];
 
 const SEARCH_INTERVAL: Duration = Duration::from_millis(200);
 // How long a code that was read stays marked on the pictures, and how long
@@ -362,6 +384,7 @@ impl KittyPreview {
             layer: 0,
             settings,
             tty: None,
+            placeholders: false,
         })
     }
 
@@ -373,13 +396,15 @@ impl KittyPreview {
             .write(true)
             .open("/dev/tty")
             .ok()?;
+        let tmux = graphics_path()?;
         Some(Self {
             last: None,
-            tmux: graphics_path()?,
+            tmux,
             shown: 0,
             layer: 0,
             settings: None,
             tty: Some(tty),
+            placeholders: tmux,
         })
     }
 
@@ -393,15 +418,16 @@ impl KittyPreview {
 
     /// Draw `picture` into the cells `(column, row, width, height)`, as
     /// large as fits there with its shape kept (a cell is about twice as
-    /// tall as wide).
+    /// tall as wide). With placeholders, the picture's id and cells, for
+    /// the interface to draw.
     fn show_at(
         &mut self,
         picture: &RgbImage,
         (column, row, width, height): (u16, u16, u16, u16),
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<(u8, (u16, u16, u16, u16))>> {
         use std::io::Write as _;
         if width == 0 || height == 0 || picture.width() == 0 {
-            return Ok(());
+            return Ok(None);
         }
         let (w, h) =
             (u64::from(picture.width()), u64::from(picture.height()));
@@ -412,9 +438,15 @@ impl KittyPreview {
         let rows = u16::try_from(rows).unwrap_or(height);
         let left = column + (width - columns) / 2;
         let top = row + (height - rows) / 2;
+        if self.placeholders {
+            let sent =
+                self.place(picture, u32::from(columns), rows, false)?;
+            return Ok(sent.map(|id| (id, (left, top, columns, rows))));
+        }
         // The place is set before each picture; `C=1` keeps the cursor.
         write!(self.out(), "\x1b[{};{}H", top + 1, left + 1)?;
-        self.place(picture, u32::from(columns), rows, false)
+        self.place(picture, u32::from(columns), rows, false)?;
+        Ok(None)
     }
 
     /// One graphics command (an APC sequence), wrapped for tmux when needed.
@@ -456,27 +488,34 @@ impl KittyPreview {
         while let Ok(count @ 1..) =
             rustix::io::read(std::io::stdin(), &mut keys)
         {
-            stop |= keys[..count]
+            let keys = &keys[..count];
+            stop |= keys
                 .iter()
                 .any(|key| matches!(key, b'q' | b'Q' | 0x03 | 0x1b));
+            if keys.iter().any(|key| matches!(key, b'c' | b'C')) {
+                rbw::unlock_ui::request_camera_switch();
+            }
         }
         stop
     }
 
     fn show(&mut self, picture: &RgbImage) -> anyhow::Result<()> {
         anyhow::ensure!(!self.cancelled(), "camera scan cancelled");
-        self.place(picture, KITTY_COLUMNS, KITTY_ROWS, true)
+        self.place(picture, KITTY_COLUMNS, KITTY_ROWS, true)?;
+        Ok(())
     }
 
     /// Send one picture, `columns` × `rows` cells large, from the cursor
-    /// (`saved`: from the place saved when the preview opened).
+    /// (`saved`: from the place saved when the preview opened), or as a
+    /// virtual placement for placeholders. The id of the picture sent;
+    /// `None` when it is too soon for the next one.
     fn place(
         &mut self,
         picture: &RgbImage,
         columns: u32,
         rows: u16,
         saved: bool,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<u8>> {
         use base64::Engine as _;
         use std::io::Write as _;
         let interval = if self.tmux {
@@ -485,7 +524,7 @@ impl KittyPreview {
             KITTY_INTERVAL
         };
         if self.last.is_some_and(|last| last.elapsed() < interval) {
-            return Ok(());
+            return Ok(None);
         }
         self.last = Some(Instant::now());
         let small = imageops::thumbnail(picture, KITTY_WIDTH, KITTY_HEIGHT);
@@ -505,13 +544,29 @@ impl KittyPreview {
             // Back to the saved place, wherever the cursor wandered off to.
             err.write_all(b"\x1b8")?;
         }
-        let id = if self.shown == 1 { 2 } else { 1 };
+        let ids = if self.placeholders {
+            PLACEHOLDER_IDS.map(u32::from)
+        } else {
+            [1, 2]
+        };
+        let id = if self.shown == ids[0] { ids[1] } else { ids[0] };
         self.layer += 1;
         let layer = self.layer;
         let chunks: Vec<&[u8]> = data.as_bytes().chunks(4096).collect();
         for (index, chunk) in chunks.iter().enumerate() {
             let more = u8::from(index + 1 < chunks.len());
-            let control = if index == 0 {
+            let control = if index == 0 && self.placeholders {
+                // A virtual placement: the cells holding placeholders
+                // show it. Sent again under the same id, it replaces
+                // the picture from two frames ago, which no cell shows
+                // any more.
+                format!(
+                    "a=T,f=24,s={},v={},i={id},U=1,o=z,\
+                     c={columns},r={rows},q=2,m={more}",
+                    small.width(),
+                    small.height(),
+                )
+            } else if index == 0 {
                 format!(
                     "a=T,f=24,s={},v={},i={id},p=1,z={layer},o=z,\
                      c={columns},r={rows},C=1,q=2,m={more}",
@@ -523,7 +578,7 @@ impl KittyPreview {
             };
             self.command(&mut err, &control, chunk)?;
         }
-        if self.shown != 0 {
+        if self.shown != 0 && !self.placeholders {
             // `I`: also free the old picture's data.
             self.command(
                 &mut err,
@@ -535,7 +590,7 @@ impl KittyPreview {
         let mut out = self.out();
         out.write_all(&err)?;
         out.flush()?;
-        Ok(())
+        Ok(u8::try_from(id).ok())
     }
 }
 
@@ -546,7 +601,12 @@ impl Drop for KittyPreview {
         if self.tty.is_none() {
             err.extend_from_slice(b"\x1b8");
         }
-        for id in [1, 2] {
+        let ids = if self.placeholders {
+            PLACEHOLDER_IDS.map(u32::from)
+        } else {
+            [1, 2]
+        };
+        for id in ids {
             let _ =
                 self.command(&mut err, &format!("a=d,d=I,i={id},q=2"), b"");
         }
@@ -573,12 +633,97 @@ impl Drop for KittyPreview {
 
 /// Watch a V4L2 camera until a QR code with a FIDO URL is in view.
 ///
-/// With a `preview`, every picture is shown to the user as it is looked at.
+/// With a `preview`, every picture is shown to the user as it is looked at,
+/// and the user can go on with the next camera (`c`, the window's button).
 pub fn from_camera(
     device: &str,
     timeout: Duration,
     mut preview: Option<&mut Preview>,
 ) -> anyhow::Result<Zeroizing<String>> {
+    let cameras = cameras();
+    let mut device = device.to_owned();
+    // A request from before the scan is not for it.
+    rbw::unlock_ui::take_camera_switch();
+    loop {
+        if let Some(preview) = preview.as_mut() {
+            let label = cameras
+                .iter()
+                .find(|(path, _)| *path == device)
+                .map_or_else(
+                    || device.clone(),
+                    |(path, name)| format!("{name} ({path})"),
+                );
+            let others = cameras.iter().any(|(path, _)| *path != device);
+            preview.set_camera(&label, others);
+        }
+        // Each camera gets the whole time: switching means someone is there.
+        let deadline = Instant::now() + timeout;
+        match watch(&device, deadline, preview.as_deref_mut())? {
+            Watched::Found(url) => return Ok(url),
+            Watched::Switch => {
+                if let Some(next) = next_camera(&cameras, &device) {
+                    device = next;
+                }
+            }
+        }
+    }
+}
+
+/// The cameras the scan can read (MJPEG or YUYV pictures; not, say, an
+/// infrared one), as path and name, in the order of their paths.
+fn cameras() -> Vec<(String, String)> {
+    use linuxvideo::format::PixelFormat;
+    let Ok(devices) = linuxvideo::list() else {
+        return Vec::new();
+    };
+    let mut cameras: Vec<(String, String)> = devices
+        .filter_map(Result::ok)
+        .filter_map(|device| {
+            let capabilities = device.capabilities().ok()?;
+            capabilities
+                .device_capabilities()
+                .contains(linuxvideo::CapabilityFlags::VIDEO_CAPTURE)
+                .then_some(())?;
+            device
+                .formats(linuxvideo::BufType::VIDEO_CAPTURE)
+                .filter_map(Result::ok)
+                .any(|format| {
+                    let pixels = format.pixel_format();
+                    pixels == PixelFormat::MJPG || pixels == PixelFormat::YUYV
+                })
+                .then_some(())?;
+            Some((
+                device.path().ok()?.to_string_lossy().into_owned(),
+                capabilities.card().to_owned(),
+            ))
+        })
+        .collect();
+    cameras.sort_by(|(a, _), (b, _)| {
+        (a.len(), a.as_str()).cmp(&(b.len(), b.as_str()))
+    });
+    cameras
+}
+
+/// The camera after `device`, round the list.
+fn next_camera(cameras: &[(String, String)], device: &str) -> Option<String> {
+    let at = cameras.iter().position(|(path, _)| path == device);
+    let next = at.map_or(0, |at| (at + 1) % cameras.len());
+    cameras.get(next).map(|(path, _)| path.clone())
+}
+
+enum Watched {
+    Found(Zeroizing<String>),
+    /// The user asked for the next camera.
+    Switch,
+}
+
+/// Watch one camera until the code is in view, the user asks for another
+/// camera, or `deadline`.
+fn watch(
+    device: &str,
+    deadline: Instant,
+    mut preview: Option<&mut Preview>,
+) -> anyhow::Result<Watched> {
     use linuxvideo::format::{PixFormat, PixelFormat};
     let camera = linuxvideo::Device::open(Path::new(device))
         .with_context(|| format!("could not open the camera {device}"))?;
@@ -593,8 +738,8 @@ pub fn from_camera(
         "the camera offers neither MJPEG nor YUYV pictures"
     );
     let mut stream = capture.into_stream()?;
-    let deadline = Instant::now() + timeout;
     let mut closed = None;
+    let mut switch = false;
     // Looking for the QR code costs far more than showing the picture: do it
     // a few times a second, so the preview keeps its pace.
     let mut last_search: Option<Instant> = None;
@@ -649,13 +794,19 @@ pub fn from_camera(
                     return Ok(None);
                 }
             }
+            if url.is_none() && rbw::unlock_ui::take_camera_switch() {
+                switch = true;
+            }
             Ok(url)
         })?;
         if let Some(error) = closed.take() {
             return Err(error);
         }
         if let Some(url) = found {
-            return Ok(url);
+            return Ok(Watched::Found(url));
+        }
+        if switch {
+            return Ok(Watched::Switch);
         }
     }
     anyhow::bail!("no FIDO QR code came into view of {device}")
@@ -663,7 +814,9 @@ pub fn from_camera(
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_picture, find, picture, PASSKEY_GREEN, PREFIX};
+    use super::{
+        decode_picture, find, next_camera, picture, PASSKEY_GREEN, PREFIX,
+    };
     use image::{GrayImage, ImageFormat, Luma};
 
     fn url() -> String {
@@ -721,6 +874,28 @@ mod tests {
         find(image)
             .and_then(|(url, _)| url)
             .is_some_and(|found| *found == url())
+    }
+
+    #[test]
+    fn the_next_camera_goes_round() {
+        let cameras = [
+            ("/dev/video0".to_owned(), "Front".to_owned()),
+            ("/dev/video2".to_owned(), "Desk".to_owned()),
+        ];
+        assert_eq!(
+            next_camera(&cameras, "/dev/video0").as_deref(),
+            Some("/dev/video2")
+        );
+        assert_eq!(
+            next_camera(&cameras, "/dev/video2").as_deref(),
+            Some("/dev/video0")
+        );
+        // Not in the list (a path given by hand): the first one.
+        assert_eq!(
+            next_camera(&cameras, "/dev/video9").as_deref(),
+            Some("/dev/video0")
+        );
+        assert_eq!(next_camera(&[], "/dev/video0"), None);
     }
 
     #[test]

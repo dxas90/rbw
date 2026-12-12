@@ -20,7 +20,8 @@ the rest:
   until the code is in view; hold the other device's screen up to it. Without
   a device, `--camera` uses the `hybridCamera` setting (Home Manager:
   `programs.rbw.settings.hybridCamera`), else `/dev/video0`.
-  The camera picture shows while rbw looks for the code (below).
+  The camera picture shows while rbw looks for the code (below); `c` (or
+  the window's camera button) switches to the next camera.
 - The `FIDO:/` payload on standard input, then end input. When started from a
   terminal, rbw asks for it in a hidden pinentry prompt instead.
 

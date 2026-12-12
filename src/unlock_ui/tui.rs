@@ -94,6 +94,12 @@ pub struct TuiScreen {
     // The cells of the picture, for graphics drawn over the screen.
     picture_area: Rect,
     graphics: bool,
+    // Kitty graphics through tmux: the picture's id and cells, drawn as
+    // Unicode placeholders.
+    placeholder: Option<(u8, Rect)>,
+    // The camera in use, and whether there is another to switch to.
+    camera_label: Option<String>,
+    switchable: bool,
     footer: Option<String>,
 }
 
@@ -157,6 +163,9 @@ impl TuiScreen {
             picture: None,
             picture_area: Rect::default(),
             graphics: false,
+            placeholder: None,
+            camera_label: None,
+            switchable: false,
             footer: None,
         };
         execute!(screen.terminal.backend_mut(), EnterAlternateScreen, Hide)?;
@@ -172,7 +181,27 @@ impl TuiScreen {
         self.page = Page::Camera;
         self.graphics = graphics;
         self.picture = None;
+        self.placeholder = None;
         let _ = self.draw();
+    }
+
+    /// Name the camera in use; `switchable`: `c` goes on with the next one.
+    pub fn set_camera(&mut self, label: &str, switchable: bool) {
+        self.camera_label = Some(label.to_owned());
+        self.switchable = switchable;
+        self.picture = None;
+        let _ = self.draw();
+    }
+
+    /// The picture `id`, sent with `U=1` (a virtual placement), goes into
+    /// the cells `(column, row, width, height)`: placeholders are drawn
+    /// there from the next frame on.
+    pub fn placeholder(
+        &mut self,
+        id: u8,
+        (x, y, width, height): (u16, u16, u16, u16),
+    ) {
+        self.placeholder = Some((id, Rect::new(x, y, width, height)));
     }
 
     /// Where the picture goes, in cells: column, row, width, height.
@@ -217,6 +246,11 @@ impl TuiScreen {
                 }
                 Ok(count) => {
                     let keys = &keys[..count];
+                    if self.page == Page::Camera
+                        && keys.iter().any(|key| matches!(key, b'c' | b'C'))
+                    {
+                        super::request_camera_switch();
+                    }
                     // A lone Escape, not the start of an arrow key.
                     if keys
                         .iter()
@@ -261,19 +295,18 @@ impl TuiScreen {
         let (progress, page) = (&self.progress, self.page);
         let tick = u64::try_from(self.started.elapsed().as_millis() / 80)
             .unwrap_or(0);
-        let (hint, picture, footer) =
-            (&self.hint, &self.picture, self.footer.as_deref());
+        let camera = Camera {
+            hint: &self.hint,
+            label: self.camera_label.as_deref(),
+            switchable: self.switchable,
+            picture: self.picture.as_ref(),
+            placeholder: self.placeholder,
+        };
+        let footer = self.footer.as_deref();
         let mut picture_area = Rect::default();
         self.terminal.draw(|frame| {
-            picture_area = draw_screen(
-                frame,
-                progress,
-                page,
-                hint,
-                picture.as_ref(),
-                footer,
-                tick,
-            );
+            picture_area =
+                draw_screen(frame, progress, page, &camera, footer, tick);
         })?;
         self.picture_area = picture_area;
         Ok(())
@@ -372,12 +405,22 @@ fn draw_strip(frame: &mut Frame<'_>, area: Rect, progress: &Progress) {
 }
 
 /// Draw the whole screen; returns where the camera picture goes.
+/// What the camera page shows.
+struct Camera<'a> {
+    hint: &'a str,
+    label: Option<&'a str>,
+    switchable: bool,
+    // Drawn with half blocks.
+    picture: Option<&'a (u32, u32, Vec<u8>)>,
+    // Drawn by the terminal, from placeholders.
+    placeholder: Option<(u8, Rect)>,
+}
+
 fn draw_screen(
     frame: &mut Frame<'_>,
     progress: &Progress,
     page: Page,
-    hint: &str,
-    picture: Option<&(u32, u32, Vec<u8>)>,
+    camera: &Camera<'_>,
     footer: Option<&str>,
     tick: u64,
 ) -> Rect {
@@ -414,13 +457,27 @@ fn draw_screen(
                 );
                 top += 3;
             }
+            frame.render_widget(
+                Paragraph::new(camera.hint)
+                    .style(Style::default().fg(INK))
+                    .wrap(Wrap { trim: true }),
+                Rect::new(inner.x, top, inner.width, 1),
+            );
+            top += 2;
             picture_area = Rect::new(
                 inner.x,
                 top,
                 inner.width,
                 footer_area.y.saturating_sub(top + 1),
             );
-            if let Some((width, height, rgb)) = picture {
+            if let Some((id, cells)) = camera.placeholder {
+                super::placeholder::draw(
+                    frame.buffer_mut(),
+                    id,
+                    cells.intersection(picture_area),
+                );
+            }
+            if let Some((width, height, rgb)) = camera.picture {
                 frame.render_widget(
                     Paragraph::new(half_blocks(
                         *width,
@@ -432,10 +489,17 @@ fn draw_screen(
                     picture_area,
                 );
             }
+            let mut keys = String::new();
+            if let Some(label) = camera.label {
+                keys.push_str(label);
+                keys.push_str(" · ");
+            }
+            if camera.switchable {
+                keys.push_str("c switches camera · ");
+            }
+            keys.push_str("q cancels");
             frame.render_widget(
-                Paragraph::new(format!("{hint} · q cancels"))
-                    .style(Style::default().fg(MUTED))
-                    .wrap(Wrap { trim: true }),
+                Paragraph::new(keys).style(Style::default().fg(MUTED)),
                 footer_area,
             );
         }
@@ -762,7 +826,14 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(90, 30)).unwrap();
         terminal
             .draw(|frame| {
-                draw_screen(frame, &steps(), Page::Status, "", None, None, 0);
+                draw_screen(
+                    frame,
+                    &steps(),
+                    Page::Status,
+                    &camera("", None),
+                    None,
+                    0,
+                );
             })
             .unwrap();
         let text = text(&terminal);
@@ -775,16 +846,18 @@ mod tests {
     #[test]
     fn camera_page_keeps_the_strip_and_fits_the_picture() {
         let mut terminal = Terminal::new(TestBackend::new(90, 30)).unwrap();
-        let picture = Some((64, 36, vec![200; 64 * 36 * 3]));
+        let picture = (64, 36, vec![200; 64 * 36 * 3]);
         let mut area = Rect::default();
+        let mut shown = camera("Hold the QR code up", Some(&picture));
+        shown.label = Some("Front camera (/dev/video0)");
+        shown.switchable = true;
         terminal
             .draw(|frame| {
                 area = draw_screen(
                     frame,
                     &steps(),
                     Page::Camera,
-                    "Hold the QR code up",
-                    picture.as_ref(),
+                    &shown,
                     None,
                     0,
                 );
@@ -792,9 +865,48 @@ mod tests {
             .unwrap();
         let text = text(&terminal);
         assert!(text.contains("Approve"));
+        assert!(text.contains("Hold the QR code up"));
         assert!(text.contains("▀"));
-        assert!(text.contains("q cancels"));
+        assert!(text.contains(
+            "Front camera (/dev/video0) · c switches camera · q cancels"
+        ));
         assert!(area.width > 0 && area.height > 0);
+    }
+
+    #[test]
+    fn placeholders_stay_inside_the_picture() {
+        let mut terminal = Terminal::new(TestBackend::new(90, 30)).unwrap();
+        let mut shown = camera("hint", None);
+        shown.placeholder = Some((40, Rect::new(0, 0, 200, 200)));
+        let mut area = Rect::default();
+        terminal
+            .draw(|frame| {
+                area = draw_screen(
+                    frame,
+                    &steps(),
+                    Page::Camera,
+                    &shown,
+                    None,
+                    0,
+                );
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert!(buffer[(area.x, area.y)].symbol().starts_with('\u{10EEEE}'));
+        assert!(!buffer[(0, 0)].symbol().starts_with('\u{10EEEE}'));
+    }
+
+    fn camera<'a>(
+        hint: &'a str,
+        picture: Option<&'a (u32, u32, Vec<u8>)>,
+    ) -> Camera<'a> {
+        Camera {
+            hint,
+            label: None,
+            switchable: false,
+            picture,
+            placeholder: None,
+        }
     }
 
     #[test]
@@ -809,8 +921,7 @@ mod tests {
                             frame,
                             &steps(),
                             page,
-                            "hint",
-                            Some(&(4, 4, vec![0; 48])),
+                            &camera("hint", Some(&(4, 4, vec![0; 48]))),
                             None,
                             3,
                         );
