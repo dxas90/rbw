@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.56.2] - 2026-12-14
+
 ### Changed
 
 * The browser extension's item editor shows the type as tiles above the
