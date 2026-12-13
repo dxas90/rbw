@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.56.1] - 2026-12-13
+
 ### Added
 
 * A new item can be created straight in an organization's collections
