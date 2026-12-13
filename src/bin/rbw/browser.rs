@@ -185,13 +185,20 @@ enum Operation {
         #[serde(default)]
         trashed: bool,
     },
-    #[serde(alias = "save_with_passkey_removals")]
+    #[serde(
+        alias = "save_with_passkey_removals",
+        alias = "save_in_collections"
+    )]
     Save {
         item: Option<String>,
         revision: Option<String>,
         cipher: SaveCipher,
         #[serde(default)]
         remove_passkeys: Vec<usize>,
+        // A new item is created in these collections (all of one
+        // organization) instead of the personal vault.
+        #[serde(default)]
+        collections: Vec<String>,
     },
     Mutate {
         item: String,
@@ -226,6 +233,8 @@ enum Operation {
         item: String,
         collections: Vec<String>,
     },
+    // Every collection of the account, for a new item's collection choice.
+    Collections,
     CopyText {
         text: String,
     },
@@ -324,6 +333,7 @@ impl Operation {
             Self::AgentSettings => "browser.agent_settings",
             Self::Folders { .. } => "browser.folders",
             Self::SetCollections { .. } => "browser.set_collections",
+            Self::Collections => "browser.collections",
             Self::CopyText { .. } => "browser.copy_text",
             Self::AttachmentDownload { .. } => "browser.attachment_download",
             Self::AttachmentDelete { .. } => "browser.attachment_delete",
@@ -1763,6 +1773,22 @@ fn dispatch(
                             .unwrap_or_default()));
                     Ok(result)
                 }
+                Operation::Collections => {
+                    let mut options = db.collections.iter().map(|c| Ok(json!({"id": c.id, "name": actions::decrypt(&c.name, None, Some(&c.org_id))?, "org_id": c.org_id, "organization": db.organizations.iter().find(|o| o.id == c.org_id).map_or(c.org_id.as_str(), |o| o.name.as_str())}))).collect::<anyhow::Result<Vec<Value>>>()?;
+                    options.sort_by_key(|c| {
+                        (
+                            c["organization"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_lowercase(),
+                            c["name"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_lowercase(),
+                        )
+                    });
+                    Ok(json!(options))
+                }
                 Operation::SetCollections { item, collections } => {
                     let entry = entry(&db, &item)?;
                     // A personal item moves into the organization of the
@@ -1895,8 +1921,14 @@ fn dispatch(
                     revision,
                     cipher: SaveCipher { mut cipher, sent },
                     remove_passkeys,
+                    collections,
                 } => {
                     ensure!(!cipher.name.trim().is_empty(), "name required");
+                    ensure!(
+                        item.is_none() || collections.is_empty(),
+                        "an existing item changes collections with set_collections"
+                    );
+                    ensure!(collections.len() <= 100, "invalid collections");
                     let mut db = db;
                     ensure!(
                         remove_passkeys.is_empty()
@@ -1971,7 +2003,11 @@ fn dispatch(
                             !matches!(&cipher.data, commands::EditableData::Login { fido2_credentials, .. } if !fido2_credentials.is_empty()),
                             "browser supplied passkeys"
                         );
-                        commands::tui_save_add(&mut db, &cipher)?;
+                        commands::tui_save_add_in(
+                            &mut db,
+                            &cipher,
+                            &collections,
+                        )?;
                     }
                     Ok(json!(true))
                 }

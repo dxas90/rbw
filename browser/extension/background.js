@@ -276,7 +276,7 @@ async function refreshVaultLockState(preferences = null) {
 // Toolbar feedback while the vault syncs: the crab gets a small badge with
 // rotating sync arrows in the top-right corner, standing in for the match
 // count until the sync ends. Writes sync afterwards, so they count as well.
-const SYNCING_ACTIONS = ["sync", "save", "save_with_passkey_removals", "mutate", "import", "set_collections", "upload_finish", "attachment_delete", "follow", "sync_follows"];
+const SYNCING_ACTIONS = ["sync", "save", "save_with_passkey_removals", "save_in_collections", "mutate", "import", "set_collections", "upload_finish", "attachment_delete", "follow", "sync_follows"];
 const { redEyeFrame, syncFrame, hopFrame, playHop, spinner } = globalThis.rbwToolbarIcon;
 const syncAnimation = { active: 0, timer: null, frame: 0, bitmaps: null };
 // Locked: the crab's eyes turn red (drawn in toolbar-icon.js).
@@ -1219,6 +1219,7 @@ async function handle(message) {
     case "favicon": return (await settings()).favicons ? favicon(message.origin) : null;
     case "folders": return native({ action: "folders", account, method: message.method, id: message.id || null, name: message.name || null });
     case "set_collections": return native({ action: "set_collections", account, item: message.item, collections: message.collections });
+    case "collections": return native({ action: "collections", account });
     case "send": return native({ action: "send", account, method: message.method, data: message.data || {} });
     case "copy_text": return native({ action: "copy_text", account, text: message.text });
     case "attachment_download": return native({ action: "attachment_download", account, item: message.item, attachment: message.attachment });
@@ -1233,10 +1234,11 @@ async function handle(message) {
     case "detail": return native({ action: "detail", account, item: message.item });
     case "move": return native({ action: "move", account, item: message.item, to: message.to });
     case "save": {
-      const removals = message.remove_passkeys;
-      // Older hosts must reject a removal request instead of silently preserving the key.
-      return native({ action: removals?.length ? "save_with_passkey_removals" : "save",
-        account, item: message.item || null, revision: message.revision || null, cipher: message.cipher, remove_passkeys: removals });
+      const removals = message.remove_passkeys, collections = message.collections?.length ? message.collections : undefined;
+      // Older hosts must reject a removal request instead of silently preserving the key,
+      // and a new item's collections instead of silently creating it in the personal vault.
+      return native({ action: removals?.length ? "save_with_passkey_removals" : collections ? "save_in_collections" : "save",
+        account, item: message.item || null, revision: message.revision || null, cipher: message.cipher, remove_passkeys: removals, collections });
     }
     case "mutate": return native({ action: "mutate", account, item: message.item, mutation: message.mutation });
     // Make a login follow another login's password (`leader: null` stops it), or resync every drifted follower.

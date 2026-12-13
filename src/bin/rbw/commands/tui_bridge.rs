@@ -1139,14 +1139,63 @@ pub fn tui_save_add(
     add_entry(db, cipher).map(|_| ())
 }
 
+// `tui_save_add` into the collections `collection_ids` (none: the personal
+// vault).
+pub fn tui_save_add_in(
+    db: &mut rbw::db::Db,
+    cipher: &EditableCipher,
+    collection_ids: &[String],
+) -> anyhow::Result<()> {
+    add_entry_in(db, cipher, collection_ids).map(|_| ())
+}
+
 // `tui_save_add`, returning the new entry's id (for `rbw serve`).
 pub fn add_entry(
     db: &mut rbw::db::Db,
     cipher: &EditableCipher,
 ) -> anyhow::Result<String> {
+    add_entry_in(db, cipher, &[])
+}
+
+// The organization a new item goes to with `collection_ids`: the one they
+// all belong to (`None` for no collections: the personal vault).
+pub fn collections_org(
+    db: &rbw::db::Db,
+    collection_ids: &[String],
+) -> anyhow::Result<Option<String>> {
+    let mut org_id: Option<&str> = None;
+    for id in collection_ids {
+        let collection = db
+            .collections
+            .iter()
+            .find(|c| &c.id == id)
+            .ok_or_else(|| anyhow::anyhow!("unknown collection {id}"))?;
+        anyhow::ensure!(
+            *org_id.get_or_insert(&collection.org_id) == collection.org_id,
+            "the collections belong to different organizations"
+        );
+    }
+    if let Some(org_id) = org_id {
+        anyhow::ensure!(
+            db.protected_org_keys.contains_key(org_id),
+            "not a member of organization {org_id}"
+        );
+    }
+    Ok(org_id.map(str::to_owned))
+}
+
+// `add_entry`, creating the item in the collections `collection_ids` (all
+// of one organization, encrypted with its key) when there are any.
+pub fn add_entry_in(
+    db: &mut rbw::db::Db,
+    cipher: &EditableCipher,
+    collection_ids: &[String],
+) -> anyhow::Result<String> {
     if cipher.name.trim().is_empty() {
         anyhow::bail!("name cannot be empty");
     }
+    let org_id = collections_org(db, collection_ids)?;
+    let org = org_id.as_deref();
 
     let access_token = db
         .access_token
@@ -1157,11 +1206,11 @@ pub fn add_entry(
         .clone()
         .ok_or_else(|| anyhow::anyhow!("not logged in"))?;
 
-    let (data, fields, notes) = editable_to_encrypted(cipher, None, None)?;
-    let encrypted_name = crate::actions::encrypt(&cipher.name, None, None)?;
+    let (data, fields, notes) = editable_to_encrypted(cipher, None, org)?;
+    let encrypted_name = crate::actions::encrypt(&cipher.name, None, org)?;
     let encrypted_notes = notes
         .as_deref()
-        .map(|n| crate::actions::encrypt(n, None, None))
+        .map(|n| crate::actions::encrypt(n, None, org))
         .transpose()?;
 
     let folder_id =
@@ -1171,16 +1220,34 @@ pub fn add_entry(
             None
         };
 
-    let (tokens, id) = rbw::actions::add_with_reprompt(
-        &access_token,
-        &refresh_token,
-        &encrypted_name,
-        &data,
-        &fields,
-        encrypted_notes.as_deref(),
-        folder_id.as_deref(),
-        cipher.reprompt,
-    )?;
+    let (tokens, id) = if let Some(org_id) = org {
+        let mut collection_ids = collection_ids.to_vec();
+        collection_ids.sort();
+        collection_ids.dedup();
+        rbw::actions::add_to_collections(
+            &access_token,
+            &refresh_token,
+            &encrypted_name,
+            &data,
+            &fields,
+            encrypted_notes.as_deref(),
+            folder_id.as_deref(),
+            cipher.reprompt,
+            org_id,
+            &collection_ids,
+        )?
+    } else {
+        rbw::actions::add_with_reprompt(
+            &access_token,
+            &refresh_token,
+            &encrypted_name,
+            &data,
+            &fields,
+            encrypted_notes.as_deref(),
+            folder_id.as_deref(),
+            cipher.reprompt,
+        )?
+    };
 
     after_server_write(db, tokens)?;
     Ok(id)
@@ -1437,6 +1504,37 @@ pub fn tui_org_collections(
                 crate::actions::decrypt(&c.name, None, Some(&c.org_id))
                     .unwrap_or_else(|_| c.name.clone());
             (c.id.clone(), name)
+        })
+        .collect();
+    collections.sort_by_key(|c| c.1.to_lowercase());
+    collections
+}
+
+// Every collection of the account as (id, label), by label: the
+// candidates of the TUI's collection picker for a new item. The label is
+// "organization / collection" when the account is in several
+// organizations. Needs the account active.
+pub fn tui_all_collections(db: &rbw::db::Db) -> Vec<(String, String)> {
+    let orgs: std::collections::BTreeSet<&str> =
+        db.collections.iter().map(|c| c.org_id.as_str()).collect();
+    let several = orgs.len() > 1;
+    let mut collections: Vec<(String, String)> = orgs
+        .iter()
+        .flat_map(|org_id| {
+            let org_name = db
+                .organizations
+                .iter()
+                .find(|o| o.id == *org_id)
+                .map_or(*org_id, |o| o.name.as_str());
+            tui_org_collections(db, org_id).into_iter().map(
+                move |(id, name)| {
+                    if several {
+                        (id, format!("{org_name} / {name}"))
+                    } else {
+                        (id, name)
+                    }
+                },
+            )
         })
         .collect();
     collections.sort_by_key(|c| c.1.to_lowercase());

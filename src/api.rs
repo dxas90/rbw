@@ -619,6 +619,7 @@ mod tests {
         let req = |reprompt: bool| CiphersPostReq {
             ty: 2,
             folder_id: None,
+            organization_id: None,
             name: "n".to_string(),
             notes: None,
             login: None,
@@ -634,6 +635,38 @@ mod tests {
         assert_eq!(on["reprompt"], 1);
         let off = serde_json::to_value(req(false)).unwrap();
         assert!(off.get("reprompt").is_none());
+    }
+
+    #[test]
+    fn create_body_puts_the_item_into_its_collections() {
+        let req = CipherCreateReq {
+            cipher: CiphersPostReq {
+                ty: 2,
+                folder_id: None,
+                organization_id: Some("org".to_string()),
+                name: "n".to_string(),
+                notes: None,
+                login: None,
+                card: None,
+                identity: None,
+                fields: Vec::new(),
+                secure_note: None,
+                ssh_key: None,
+                reprompt: None,
+                encrypted_for: None,
+            },
+            collection_ids: vec!["col".to_string()],
+        };
+        let json = serde_json::to_value(&req).unwrap();
+        assert_eq!(json["cipher"]["organizationId"], "org");
+        assert_eq!(json["collectionIds"], serde_json::json!(["col"]));
+        // A personal item's body carries no organization at all.
+        let personal = serde_json::to_value(CiphersPostReq {
+            organization_id: None,
+            ..req.cipher
+        })
+        .unwrap();
+        assert!(personal.get("organizationId").is_none());
     }
 
     #[test]
@@ -901,6 +934,7 @@ mod tests {
         let req = CiphersPostReq {
             ty: 5,
             folder_id: None,
+            organization_id: None,
             name: "server key".to_string(),
             notes: None,
             login: None,
@@ -1616,6 +1650,13 @@ struct CiphersPostReq {
     ty: u32, // XXX what are the valid types?
     #[serde(rename = "folderId")]
     folder_id: Option<String>,
+    // Only for a new item created straight into an organization's
+    // collections (`POST /ciphers/create`).
+    #[serde(
+        rename = "organizationId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    organization_id: Option<String>,
     name: String,
     notes: Option<String>,
     login: Option<CipherLogin>,
@@ -1761,6 +1802,15 @@ fn cipher_put_req(
         encrypted_for: user_id_from_access_token(access_token),
         attachments2: None,
     })
+}
+
+// `POST /ciphers/create`: a new item that belongs to an organization from
+// the start, in the given collections (at least one).
+#[derive(serde::Serialize, Debug)]
+struct CipherCreateReq {
+    cipher: CiphersPostReq,
+    #[serde(rename = "collectionIds")]
+    collection_ids: Vec<String>,
 }
 
 #[derive(serde::Serialize, Debug)]
@@ -2788,11 +2838,41 @@ impl Client {
         folder_id: Option<&str>,
         reprompt: bool,
     ) -> Result<String> {
+        self.add_in(
+            access_token,
+            name,
+            data,
+            fields,
+            notes,
+            folder_id,
+            reprompt,
+            None,
+        )
+    }
+
+    // `add_with_reprompt`, optionally creating the item in organization
+    // `org_id`'s collections `collection_ids` (its fields must then be
+    // encrypted with that organization's key). Bitwarden and Vaultwarden
+    // take such an item at `POST /ciphers/create`, in one request.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_in(
+        &self,
+        access_token: &str,
+        name: &str,
+        data: &crate::db::EntryData,
+        fields: &[crate::db::Field],
+        notes: Option<&str>,
+        folder_id: Option<&str>,
+        reprompt: bool,
+        organization: Option<(&str, &[String])>,
+    ) -> Result<String> {
         let (ty, login, card, identity, secure_note, ssh_key) =
             cipher_type_and_fields(data)?;
         let req = CiphersPostReq {
             ty,
             folder_id: folder_id.map(std::string::ToString::to_string),
+            organization_id: organization
+                .map(|(org_id, _)| org_id.to_string()),
             name: name.to_string(),
             notes: notes.map(std::string::ToString::to_string),
             login,
@@ -2813,10 +2893,18 @@ impl Client {
             encrypted_for: user_id_from_access_token(access_token),
         };
         let client = self.blocking_client()?;
-        let res = client
-            .post(self.api_url("/ciphers"))
+        let request = if let Some((_, collection_ids)) = organization {
+            client.post(self.api_url("/ciphers/create")).json(
+                &CipherCreateReq {
+                    cipher: req,
+                    collection_ids: collection_ids.to_vec(),
+                },
+            )
+        } else {
+            client.post(self.api_url("/ciphers")).json(&req)
+        };
+        let res = request
             .header("Authorization", format!("Bearer {access_token}"))
-            .json(&req)
             .send()
             .map_err(|source| Error::Reqwest { source })?;
         let status = res.status();

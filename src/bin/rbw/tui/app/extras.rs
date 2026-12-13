@@ -210,6 +210,113 @@ impl App {
     }
 }
 
+// ---- collections of a new item ---------------------------------------------
+
+impl App {
+    // `^O` in a new item's form: a multi-select picker with every
+    // collection of the account it is created in, the chosen ones ticked.
+    // The form waits behind the picker and comes back when it closes.
+    pub(super) fn start_new_item_collections(&mut self) {
+        let Mode::Edit(form) = &self.mode else {
+            return;
+        };
+        if !form.is_new() {
+            self.set_status(
+                Level::Info,
+                "an existing item changes collections with C",
+            );
+            return;
+        }
+        let owner = form.owner;
+        if self.vaults[owner].decrypted.is_some() {
+            self.set_status(
+                Level::Warn,
+                "collections aren't supported for --from-file vaults",
+            );
+            return;
+        }
+        if let Err(e) = crate::actions::set_active_account(Some(
+            self.vaults[owner].name.clone(),
+        )) {
+            self.set_status(Level::Error, format!("{e:#}"));
+            return;
+        }
+        let collections =
+            commands::tui_all_collections(&self.vaults[owner].db);
+        if collections.is_empty() {
+            self.set_status(
+                Level::Info,
+                "this account has no organization collections",
+            );
+            return;
+        }
+        let Mode::Edit(form) =
+            std::mem::replace(&mut self.mode, Mode::Normal)
+        else {
+            return;
+        };
+        let checked = collections
+            .iter()
+            .map(|(id, _)| form.collections.iter().any(|(c, _)| c == id))
+            .collect();
+        self.form_behind_picker = Some(Box::new(form));
+        let (ids, labels): (Vec<String>, Vec<String>) =
+            collections.into_iter().unzip();
+        self.mode = Mode::Picker(PickerView::multi(
+            "Create in collections".to_string(),
+            "type to filter · ↑/↓ move · ⇥ tick/untick · ⏎ done (none: personal vault) · esc back",
+            labels.clone(),
+            checked,
+            PickerKind::NewItemCollections { ids, labels },
+        ));
+    }
+
+    // The collections ticked in the picker `start_new_item_collections`
+    // opened, back into its form. They must all be of one organization.
+    pub(super) fn set_new_item_collections(
+        &mut self,
+        chosen: Vec<(String, String)>,
+    ) {
+        let Some(mut form) = self.form_behind_picker.take() else {
+            self.mode = Mode::Normal;
+            return;
+        };
+        let ids: Vec<String> =
+            chosen.iter().map(|(id, _)| id.clone()).collect();
+        match commands::collections_org(&self.vaults[form.owner].db, &ids) {
+            Ok(_) => {
+                form.collections = chosen;
+                let status = if form.collections.is_empty() {
+                    "the item goes to the personal vault".to_string()
+                } else {
+                    format!(
+                        "the item is created in {}",
+                        form.collections
+                            .iter()
+                            .map(|(_, label)| label.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                self.mode = Mode::Edit(*form);
+                self.set_status(Level::Info, status);
+            }
+            Err(e) => {
+                self.mode = Mode::Edit(*form);
+                self.set_status(Level::Warn, format!("{e:#}"));
+            }
+        }
+    }
+
+    // A picker closed without a choice: the form behind it, if any, is
+    // back on screen unchanged.
+    pub(super) fn return_to_form_behind_picker(&mut self) {
+        if let Some(form) = self.form_behind_picker.take() {
+            self.mode = Mode::Edit(*form);
+        }
+    }
+}
+
 fn same_set(a: &[String], b: &[String]) -> bool {
     let mut a = a.to_vec();
     let mut b = b.to_vec();
@@ -1465,6 +1572,44 @@ mod test {
             keymap.action_in(k('W'), true, TuiAction::SEND),
             Some(TuiAction::SendClose)
         );
+    }
+
+    #[test]
+    fn new_item_collection_picker_returns_to_its_form() {
+        use crate::tui::app::{EditForm, NewItemKind};
+        let mut a = app_with(org_entry(&["c2"]));
+        let open = |a: &mut App| {
+            let mut form = EditForm::new(
+                "New Login".to_string(),
+                None,
+                0,
+                NewItemKind::ALL[0].blank(),
+            );
+            form.new_kind = Some(NewItemKind::ALL[0]);
+            a.form_behind_picker = Some(Box::new(form));
+            a.mode = Mode::Picker(PickerView::multi(
+                "Create in collections".to_string(),
+                "",
+                vec!["one".to_string(), "two".to_string()],
+                vec![false, false],
+                PickerKind::NewItemCollections {
+                    ids: vec!["c1".to_string(), "c2".to_string()],
+                    labels: vec!["one".to_string(), "two".to_string()],
+                },
+            ));
+        };
+        // Esc goes back to the form, unchanged.
+        open(&mut a);
+        a.handle_key(key(KeyCode::Esc));
+        let Mode::Edit(form) = &a.mode else {
+            panic!("form not restored");
+        };
+        assert_eq!(form.collections, Vec::<(String, String)>::new());
+        assert!(a.form_behind_picker.is_none());
+        // Ticking none keeps the personal vault and returns as well.
+        open(&mut a);
+        a.handle_key(key(KeyCode::Enter));
+        assert!(matches!(&a.mode, Mode::Edit(f) if f.collections.is_empty()));
     }
 
     #[test]

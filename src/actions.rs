@@ -537,6 +537,37 @@ pub fn add_with_reprompt(
     })
 }
 
+// `add_with_reprompt`, creating the item in organization `org_id`'s
+// collections `collection_ids` (at least one; the fields encrypted with the
+// organization's key) instead of the personal vault.
+#[allow(clippy::too_many_arguments)]
+pub fn add_to_collections(
+    access_token: &str,
+    refresh_token: &str,
+    name: &str,
+    data: &crate::db::EntryData,
+    fields: &[crate::db::Field],
+    notes: Option<&str>,
+    folder_id: Option<&str>,
+    reprompt: bool,
+    org_id: &str,
+    collection_ids: &[String],
+) -> Result<(Option<RefreshedTokens>, String)> {
+    with_exchange_refresh_token(access_token, refresh_token, |access_token| {
+        let (client, _) = api_client()?;
+        client.add_in(
+            access_token,
+            name,
+            data,
+            fields,
+            notes,
+            folder_id,
+            reprompt,
+            Some((org_id, collection_ids)),
+        )
+    })
+}
+
 // One cipher to bulk-create via `import_ciphers`/`import_organization_ciphers`.
 // `folder_id`/`collection_ids` must already be existing, resolved-or-
 // created ids -- neither bulk endpoint is asked to create a new folder or

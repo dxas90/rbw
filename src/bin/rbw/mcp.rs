@@ -1565,6 +1565,21 @@ static TOOLS: &[Tool] = &[
                     }),
                 ),
                 ("folder", string("Folder (created if missing)")),
+                (
+                    "collections",
+                    strings(
+                        "Create the entry in these organization collections \
+                        (names or IDs, all of one organization) instead of \
+                        the personal vault",
+                    ),
+                ),
+                (
+                    "org",
+                    string(
+                        "Organization (name or ID) to look the collection \
+                        names up in, when a name exists in several",
+                    ),
+                ),
                 ("notes", string("Notes")),
                 (
                     "reprompt",
@@ -2062,7 +2077,7 @@ static TOOLS: &[Tool] = &[
             );
             argv.push("--yes".to_string());
             for collection in collections {
-                argv.extend(["--collection".to_string(), collection]);
+                argv.push(format!("--collection={collection}"));
             }
             flag(&mut argv, args, "bulk", "--bulk");
             opt(&mut argv, args, "user", "--user");
@@ -2426,6 +2441,12 @@ fn create(server: &Server, args: &Args) -> anyhow::Result<String> {
 
     let mut argv = account_args(args);
     argv.extend(["add", "--json"].map(String::from));
+    for collection in args.strs("collections") {
+        argv.extend(["--collection".to_string(), collection]);
+    }
+    if let Some(org) = args.str("org").filter(|o| !o.is_empty()) {
+        argv.push(format!("--org={org}"));
+    }
     let out = server.shown(Cmd::new(argv).stdin(entry.to_string()))?;
     let mut report = Vec::new();
     if let (Some(path), Some(password)) =

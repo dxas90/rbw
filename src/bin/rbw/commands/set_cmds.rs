@@ -246,16 +246,27 @@ pub(super) fn edit_structured(
     after_editor(&contents, interactive, result)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn add_structured(
     name: Option<&str>,
     username: Option<&str>,
     uris: &[(String, Option<rbw::api::UriMatchType>)],
     folder: Option<&str>,
+    collections: &[String],
+    org: Option<&str>,
     json: bool,
     generated_password: Option<&str>,
     secure_note: bool,
     reprompt: bool,
 ) -> anyhow::Result<()> {
+    // Resolved before the editor opens, so a mistyped collection doesn't
+    // cost the entry typed into it.
+    let collection_ids = if collections.is_empty() {
+        Vec::new()
+    } else {
+        unlock(None, None)?;
+        resolve_new_entry_collections(&load_db()?, collections, org)?
+    };
     let template = new_entry_template(
         name,
         username,
@@ -273,44 +284,8 @@ pub(super) fn add_structured(
 
     let result = (|| {
         unlock(None, None)?;
-
         let mut db = load_db()?;
-        let access_token = db.access_token.as_ref().unwrap().clone();
-        let refresh_token = db.refresh_token.as_ref().unwrap().clone();
-
-        let (data, fields, notes) =
-            editable_to_encrypted(&cipher, None, None)?;
-
-        let encrypted_name =
-            crate::actions::encrypt(&cipher.name, None, None)?;
-        let encrypted_notes = notes
-            .as_deref()
-            .map(|n| crate::actions::encrypt(n, None, None))
-            .transpose()?;
-
-        let folder_id = if let Some(folder_name) = cipher.folder.as_deref() {
-            resolve_folder_id(
-                &mut db,
-                &access_token,
-                &refresh_token,
-                folder_name,
-            )?
-        } else {
-            None
-        };
-
-        let (tokens, _) = rbw::actions::add_with_reprompt(
-            &access_token,
-            &refresh_token,
-            &encrypted_name,
-            &data,
-            &fields,
-            encrypted_notes.as_deref(),
-            folder_id.as_deref(),
-            cipher.reprompt,
-        )?;
-
-        after_server_write(&mut db, tokens)?;
+        add_entry_in(&mut db, &cipher, &collection_ids)?;
         print_created(&cipher.name);
         Ok(())
     })();
@@ -319,6 +294,37 @@ pub(super) fn add_structured(
         editor_buffer.is_some(),
         result,
     )
+}
+
+// `rbw add --collection`'s collections (names or IDs, with `--org` names
+// only looked up in that organization) as IDs, all of one organization.
+pub(super) fn resolve_new_entry_collections(
+    db: &rbw::db::Db,
+    collections: &[String],
+    org: Option<&str>,
+) -> anyhow::Result<Vec<String>> {
+    let org_id = org
+        .map(|needle| {
+            resolve_organization(&db.organizations, needle)
+                .map(|o| o.id.clone())
+        })
+        .transpose()?;
+    let all = decrypt_collections(db)?;
+    let mut org_id = org_id;
+    let mut ids = Vec::new();
+    for needle in collections {
+        let collection = resolve_collection(&all, needle, org_id.as_deref())?;
+        anyhow::ensure!(
+            *org_id.get_or_insert_with(|| collection.org_id.clone())
+                == collection.org_id,
+            "collection '{}' belongs to another organization than the others",
+            collection.name
+        );
+        if !ids.contains(&collection.id) {
+            ids.push(collection.id.clone());
+        }
+    }
+    Ok(ids)
 }
 
 #[allow(clippy::too_many_arguments)]

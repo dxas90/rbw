@@ -1938,6 +1938,9 @@
   "newItem": {
     "message": "Neuer Eintrag"
   },
+  "newItemCollectionsHint": {
+    "message": "In Sammlungen einer Organisation anlegen, oder keine wählen, um ihn im persönlichen Tresor zu behalten."
+  },
   "newLogin": {
     "message": "Neue Zugangsdaten"
   },

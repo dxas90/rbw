@@ -1332,7 +1332,19 @@ fn render_form(f: &mut Frame, form: &EditForm, area: Rect) {
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(ACCENT))
         .title(Span::styled(
-            format!(" {} ", form.title),
+            if form.collections.is_empty() {
+                format!(" {} ", form.title)
+            } else {
+                format!(
+                    " {} ⇒ {} ",
+                    form.title,
+                    form.collections
+                        .iter()
+                        .map(|(_, label)| label.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            },
             Style::default().fg(ACCENT).bold(),
         ));
     let inner = b.inner(rect);
@@ -1396,7 +1408,11 @@ fn render_form(f: &mut Frame, form: &EditForm, area: Rect) {
     let top = if lines.len() + 2 <= rows {
         lines.push(Line::raw(""));
         lines.push(Line::from(Span::styled(
-            "⏎ save   esc cancel   ⇥ next   ^R reveal   ^G generate   ⌥⏎ newline   ^E editor",
+            if form.is_new() {
+                "⏎ save   esc cancel   ⇥ next   ^R reveal   ^G generate   ⌥⏎ newline   ^O collections"
+            } else {
+                "⏎ save   esc cancel   ⇥ next   ^R reveal   ^G generate   ⌥⏎ newline   ^E editor"
+            },
             Style::default().fg(DIM),
         )));
         0

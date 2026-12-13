@@ -1661,6 +1661,27 @@ function renderEditCollections(detail) {
   }
   box.append(card);
 }
+// A new item can be created straight in collections of one organization;
+// none keeps it in the personal vault. The choice is per account, so it is
+// offered again when the account changes.
+let newCollectionsGeneration = 0;
+async function renderNewCollections(chosen = []) {
+  const box = $("edit-collections"), generation = ++newCollectionsGeneration; box.replaceChildren();
+  if (currentItem) return;
+  let options;
+  try { options = await request("collections", $("edit-account-row").hidden ? {} : { account: $("edit-account").value }); } catch (_) { return; }
+  if (generation !== newCollectionsGeneration || currentItem || !Array.isArray(options) || !options.length) return;
+  const severalOrgs = new Set(options.map(c => c.org_id)).size > 1;
+  const card = element("div", null, "settings-card switch-list");
+  for (const collection of options) {
+    const row = element("label", null, "switch-row"); const input = element("input", null, "switch"); input.type = "checkbox"; input.value = collection.id; input.dataset.org = collection.org_id; input.checked = chosen.includes(collection.id);
+    // An item belongs to one organization: ticking a collection unticks those of the others.
+    input.onchange = () => { if (input.checked) for (const other of card.querySelectorAll("input")) if (other.dataset.org !== collection.org_id) other.checked = false; };
+    row.append(element("span", severalOrgs ? `${collection.organization || t("organization")} · ${collection.name}` : collection.name), input); card.append(row);
+  }
+  box.append(element("h3", t("collections")), element("p", t("newItemCollectionsHint"), "hint"), card);
+}
+$("edit-account").addEventListener("change", () => { if (!currentItem) renderNewCollections(); });
 function editedCollections() {
   const inputs = [...$("edit-collections").querySelectorAll("input")];
   return inputs.length ? inputs.filter(input => input.checked).map(input => input.value) : null;
@@ -1717,7 +1738,7 @@ function editItem(fresh = false, draft = null, defaults = null) {
   removedPasskeys = new Set(draft?.removePasskeys || []);
   renderEditPasskeys();
   renderAttachments(currentDetail, currentItem);
-  renderEditCollections(currentDetail);
+  if (currentItem) renderEditCollections(currentDetail); else renderNewCollections(draft?.collections || []);
   renderEditFields(cipher.data); show("editor"); $("edit-name").focus();
   // A resumed draft keeps the revision it started from, so saving still
   // refuses to overwrite changes made elsewhere in the meantime.
@@ -1774,7 +1795,7 @@ function editorCipher() {
   if (rbwFeatures.sshAgentPresentField !== false && type === "ssh_key" && $("edit-ssh-present").value) fields.push({ name: ITEM_SSH_PRESENT, value: $("edit-ssh-present").value, type: "boolean" });
   return { name: $("edit-name").value, folder: editFolder(), notes: $("edit-notes").value || null, data, fields, ...($("edit-reprompt").checked ? { reprompt: true } : {}) };
 }
-function editorDraft() { return { account: $("edit-account-row").hidden ? null : $("edit-account").value, item: currentItem, revision: editRevision, cipher: editorCipher(), removePasskeys: [...removedPasskeys], noAutofill: $("edit-no-autofill").checked }; }
+function editorDraft() { return { account: $("edit-account-row").hidden ? null : $("edit-account").value, item: currentItem, revision: editRevision, cipher: editorCipher(), removePasskeys: [...removedPasskeys], noAutofill: $("edit-no-autofill").checked, ...(currentItem ? {} : { collections: editedCollections() || [] }) }; }
 function rememberEditDraft() {
   clearTimeout(draftTimer);
   if (currentPage !== "editor" || editSaving || editBase === null) return;
@@ -1830,7 +1851,8 @@ $("edit-form").onsubmit = event => { event.preventDefault(); if (editSaving) ret
     // Saving would drop the link and keep a plain empty field.
     if (cipher.fields.some(field => field.type === "linked" && !field.linked)) throw new Error(t("linkedFieldNotSupported"));
     const collections = currentItem ? editedCollections() : null, before = currentDetail?.collection_ids || [];
-    await request("save", { item: currentItem, revision: editRevision, cipher, remove_passkeys: [...removedPasskeys], ...(!currentItem && !$("edit-account-row").hidden ? { account: $("edit-account").value } : {}) });
+    const newCollections = currentItem ? [] : editedCollections() || [];
+    await request("save", { item: currentItem, revision: editRevision, cipher, remove_passkeys: [...removedPasskeys], ...(!currentItem && !$("edit-account-row").hidden ? { account: $("edit-account").value } : {}), ...(newCollections.length ? { collections: newCollections } : {}) });
     // The item itself is saved by now. If a later step fails, the item's
     // revision has moved on: take the new one, or the next Save would claim
     // the item changed, and say what was and was not saved.

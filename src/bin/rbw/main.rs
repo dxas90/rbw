@@ -1614,6 +1614,24 @@ enum Opt {
         folder: Option<String>,
         #[arg(
             long,
+            value_name = "COLLECTION",
+            conflicts_with = "from_file",
+            help = "Create the entry in this organization collection (name \
+                or ID) instead of the personal vault; repeat for several \
+                collections of the same organization"
+        )]
+        collection: Vec<String>,
+        #[arg(
+            long,
+            value_name = "ORG",
+            requires = "collection",
+            help = "Resolve --collection's name against only this \
+                organization (name or ID), for when the same collection \
+                name exists in more than one org"
+        )]
+        org: Option<String>,
+        #[arg(
+            long,
             help = "Ask for the master password before the entry is used \
                 (master password reprompt)"
         )]
@@ -6175,6 +6193,8 @@ fn main() {
             user,
             uri,
             folder,
+            collection,
+            org,
             reprompt,
             json,
             yaml,
@@ -6198,6 +6218,8 @@ fn main() {
                     .map(|uri| (uri.clone(), None))
                     .collect::<Vec<_>>(),
                 folder.as_deref(),
+                &collection,
+                org.as_deref(),
                 json,
                 yaml,
                 generate,
@@ -7950,6 +7972,42 @@ mod test {
         assert!(yes);
         assert!(stdin);
         assert!(dry_run);
+    }
+
+    #[test]
+    fn test_add_accepts_collections_and_org() {
+        let cli = parse(&[
+            "rbw",
+            "add",
+            "entry",
+            "--collection",
+            "c1",
+            "--collection",
+            "c2",
+            "--org",
+            "acme",
+        ]);
+        let Opt::Add {
+            collection, org, ..
+        } = cli.command
+        else {
+            panic!("parsed as the wrong subcommand");
+        };
+        assert_eq!(collection, vec!["c1".to_string(), "c2".to_string()]);
+        assert_eq!(org.as_deref(), Some("acme"));
+        // --org only narrows --collection, and a file has no collections.
+        assert!(Cli::try_parse_from(["rbw", "add", "e", "--org", "acme"])
+            .is_err());
+        assert!(Cli::try_parse_from([
+            "rbw",
+            "add",
+            "e",
+            "--collection",
+            "c1",
+            "--from-file",
+            "x.json"
+        ])
+        .is_err());
     }
 
     #[test]

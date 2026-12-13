@@ -1938,6 +1938,9 @@
   "newItem": {
     "message": "New item"
   },
+  "newItemCollectionsHint": {
+    "message": "Create it in collections of an organization, or tick none to keep it in your personal vault."
+  },
   "newLogin": {
     "message": "New login"
   },

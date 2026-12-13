@@ -189,6 +189,13 @@ pub enum PickerKind {
         id: String,
         ids: Vec<String>,
     },
+    // Choose the collections a new item is created in (multi-select, over
+    // the new-item form set aside in `App::form_behind_picker`): `ids` and
+    // `labels` are parallel to the picker's items.
+    NewItemCollections {
+        ids: Vec<String>,
+        labels: Vec<String>,
+    },
     // Choose the login whose password the item `id` follows: `leaders`
     // are parallel to the picker's items, `None` for "stop following".
     FollowLeader {
@@ -538,6 +545,8 @@ pub struct App {
     // The non-secret part of an edit form that was open when its account got
     // locked, restored after the next unlock: see `park_form`.
     parked_form: Option<ParkedForm>,
+    // The new-item form behind the collection picker it opened (`^O`).
+    form_behind_picker: Option<Box<EditForm>>,
     // Accounts still being loaded by the startup worker thread.
     background: Option<std::sync::mpsc::Receiver<commands::TuiBackground>>,
     pub filter: Input,
@@ -762,6 +771,7 @@ impl App {
             relation_index: HashMap::new(),
             detail_stamp: HashMap::new(),
             parked_form: None,
+            form_behind_picker: None,
             background: None,
             filter: initial_term.map_or_else(Input::default, Input::new),
             filtered: Vec::new(),
@@ -1946,6 +1956,8 @@ impl App {
         let is_new = form.entry_id.is_none();
         let entry_id = form.entry_id.clone();
         let owner = form.owner;
+        let collections: Vec<String> =
+            form.collections.iter().map(|(id, _)| id.clone()).collect();
 
         let from_file = self.vaults[owner].decrypted.is_some();
         let result = if from_file {
@@ -1958,7 +1970,11 @@ impl App {
                 return;
             }
             if is_new {
-                commands::tui_save_add(&mut self.vaults[owner].db, &base)
+                commands::tui_save_add_in(
+                    &mut self.vaults[owner].db,
+                    &base,
+                    &collections,
+                )
             } else if let Some(id) = &entry_id {
                 self.vaults[owner]
                     .db
@@ -2589,6 +2605,9 @@ impl App {
         let form = match std::mem::replace(&mut self.mode, Mode::Normal) {
             Mode::Edit(form) => Some(form),
             Mode::ConfirmDiscard(form) => Some(*form),
+            Mode::Picker(_) if self.form_behind_picker.is_some() => {
+                self.form_behind_picker.take().map(|form| *form)
+            }
             other => {
                 self.mode = other;
                 None
@@ -2656,6 +2675,7 @@ impl App {
         let mut form =
             EditForm::new(parked.title, parked.entry_id, parked.owner, base);
         form.new_kind = parked.new_kind;
+        form.collections = parked.collections;
         for (kind, value) in parked.values {
             if let Some(field) =
                 form.fields.iter_mut().find(|f| f.kind == kind && !f.secret)
@@ -2936,12 +2956,12 @@ impl App {
         let Mode::Picker(view) = &mut self.mode else {
             return Action::None;
         };
-        if is_ctrl_c(key) {
+        if is_ctrl_c(key) || key.code == KeyCode::Esc {
             self.mode = Mode::Normal;
+            self.return_to_form_behind_picker();
             return Action::None;
         }
         match key.code {
-            KeyCode::Esc => self.mode = Mode::Normal,
             KeyCode::Enter => self.submit_picker(),
             KeyCode::Up => view.move_selected(-1),
             KeyCode::Down => view.move_selected(1),
@@ -3057,6 +3077,17 @@ impl App {
                     self.mode = Mode::Normal;
                     self.set_status(Level::Warn, "nothing selected");
                 }
+            }
+            PickerKind::NewItemCollections { ids, labels } => {
+                let chosen: Vec<(String, String)> = view
+                    .checked
+                    .iter()
+                    .flatten()
+                    .zip(ids.iter().zip(labels))
+                    .filter(|(checked, _)| **checked)
+                    .map(|(_, (id, label))| (id.clone(), label.clone()))
+                    .collect();
+                self.set_new_item_collections(chosen);
             }
             PickerKind::Collections { owner, id, ids } => {
                 let chosen: Vec<String> = view
@@ -3766,6 +3797,7 @@ impl App {
             KeyCode::BackTab | KeyCode::Up => form.focus_prev(),
             KeyCode::Char('r') if ctrl => form.reveal = !form.reveal,
             KeyCode::Char('g') if ctrl => self.generate_password_into_form(),
+            KeyCode::Char('o') if ctrl => self.start_new_item_collections(),
             _ => {
                 form.handle_input(key);
             }
@@ -4042,6 +4074,8 @@ struct ParkedForm {
     owner: usize,
     new_kind: Option<NewItemKind>,
     values: Vec<(FieldKind, String)>,
+    // The collections chosen for a new item.
+    collections: Vec<(String, String)>,
     // A secret field had been changed: that edit is gone.
     secret_edits_lost: bool,
 }
@@ -4063,6 +4097,9 @@ pub struct EditForm {
     initial: Vec<String>,
     pub focus: usize,
     pub reveal: bool,
+    // A new item's collections as (id, label), chosen with `^O`; none
+    // creates it in the personal vault.
+    pub collections: Vec<(String, String)>,
 }
 
 impl EditForm {
@@ -4085,6 +4122,7 @@ impl EditForm {
             initial,
             focus: 0,
             reveal: false,
+            collections: Vec::new(),
         }
     }
 
@@ -4117,10 +4155,17 @@ impl EditForm {
 
     // Whether any field differs from what the form was opened with.
     fn is_dirty(&self) -> bool {
-        self.fields
-            .iter()
-            .zip(&self.initial)
-            .any(|(field, initial)| field.input.value() != initial)
+        !self.collections.is_empty()
+            || self
+                .fields
+                .iter()
+                .zip(&self.initial)
+                .any(|(field, initial)| field.input.value() != initial)
+    }
+
+    // Whether this is a new item, which can still choose its collections.
+    pub fn is_new(&self) -> bool {
+        self.entry_id.is_none()
     }
 
     // Overwrites every secret value in memory.
@@ -4151,6 +4196,7 @@ impl EditForm {
             owner: self.owner,
             new_kind: self.new_kind,
             values,
+            collections: std::mem::take(&mut self.collections),
             secret_edits_lost,
         }
     }

@@ -85,7 +85,8 @@ TUI keys for items (all rebindable under `tui.keys`, see
   inserts a line break in the multi-line notes field (a bracketed paste works
   too). Esc or Ctrl-C on a changed form asks before discarding it; an agent
   or screen lock keeps your non-secret edits and restores the form after
-  unlock (secret fields are cleared).
+  unlock (secret fields are cleared). Ctrl-O in a new item's form picks the
+  organization collections to create it in (none: the personal vault).
 * `c` opens a picker with every field of the item (card number, CVV, SSH
   keys, fingerprint, custom fields, notes, each URL) to copy; `o` opens a URL
   (a picker when there are several); `H` shows the password history and
@@ -344,6 +345,12 @@ Archived entries are hidden by default, same as trashed ones -- see
   organization, re-encrypted for it, and keeps its id, history, passkeys
   and attachments.
 * `rbw copy <entry> --to ACCOUNT` (alias `cp`): the same as `move --keep`.
+
+`rbw add --collection COLLECTION` (repeat it for several) creates a new entry
+straight in an organization's collections instead of the personal vault,
+encrypted with the organization's key; `--org` narrows the collection names
+to one organization. The browser extension's editor and the TUI's new-item
+form (Ctrl-O) offer the same choice.
 
 ## Entries that share a password
 
