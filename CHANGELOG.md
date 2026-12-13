@@ -62,6 +62,7 @@
 * The deprecated `sshAgent.field` serves a key only when its field is exactly
   `true`, like rbw's own fields; `yes`, `1`, `on` and other spellings no
   longer count.
+* Update ed25519-dalek and x25519-dalek to 3.0.
 
 ### Fixed
 
