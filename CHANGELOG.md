@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+* A new item can be created straight in an organization's collections
+  instead of the personal vault, in one request encrypted with the
+  organization's key: `rbw add --collection NAME` (repeatable, `--org` to
+  narrow the names), `collections` in the MCP `create` tool, Ctrl-O in the
+  TUI's new-item form, and a collection list in the browser extension's
+  editor for a new item.
+
 ## [2.56.0] - 2026-12-13
 
 ### Added
