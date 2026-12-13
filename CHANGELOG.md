@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.56.0] - 2026-12-13
+
 ### Added
 
 * `rbw status` shows rbw-agent's SSH agent (socket listening,
