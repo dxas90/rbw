@@ -1699,6 +1699,23 @@ enum Opt {
         uri: Vec<String>,
         #[arg(long, help = "Folder for the password entry")]
         folder: Option<String>,
+        #[arg(
+            long,
+            value_name = "COLLECTION",
+            requires = "name",
+            help = "Save the entry in this organization collection (name \
+                or ID) instead of the personal vault; repeat for several \
+                collections of the same organization"
+        )]
+        collection: Vec<String>,
+        #[arg(
+            long,
+            value_name = "ORG",
+            requires = "collection",
+            help = "Resolve --collection's name against only this \
+                organization (name or ID)"
+        )]
+        org: Option<String>,
     },
 
     #[command(
@@ -6236,6 +6253,8 @@ fn main() {
             user,
             uri,
             folder,
+            collection,
+            org,
         } => {
             // upstream rbw muscle memory: `rbw gen 24` parses `24` as the
             // entry name, not the length
@@ -6261,6 +6280,8 @@ fn main() {
                     .map(|uri| (uri.clone(), None))
                     .collect::<Vec<_>>(),
                 folder.as_deref(),
+                &collection,
+                org.as_deref(),
                 &generator,
             )
         }
@@ -8008,6 +8029,18 @@ mod test {
             "x.json"
         ])
         .is_err());
+    }
+
+    #[test]
+    fn test_generate_accepts_collections_only_with_a_name() {
+        let cli = parse(&["rbw", "gen", "entry", "--collection", "c1"]);
+        let Opt::Generate { collection, .. } = cli.command else {
+            panic!("parsed as the wrong subcommand");
+        };
+        assert_eq!(collection, vec!["c1".to_string()]);
+        // Without a name nothing is saved, so there is nowhere to put it.
+        assert!(Cli::try_parse_from(["rbw", "gen", "--collection", "c1"])
+            .is_err());
     }
 
     #[test]

@@ -284,105 +284,41 @@ pub(super) fn add_from_file(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn generate(
     name: Option<&str>,
     username: Option<&str>,
     uris: &[(String, Option<rbw::api::UriMatchType>)],
     folder: Option<&str>,
+    collections: &[String],
+    org: Option<&str>,
     generator: &rbw::pwgen::Generator,
 ) -> anyhow::Result<()> {
+    // Resolved before the password is made and shown, so a mistyped
+    // collection doesn't print a password that was never saved.
+    let collection_ids = if name.is_some() && !collections.is_empty() {
+        unlock(None, None)?;
+        resolve_new_entry_collections(&load_db()?, collections, org)?
+    } else {
+        Vec::new()
+    };
+
     let password = generator.generate()?;
     println!("{password}");
 
     if let Some(name) = name {
         unlock(None, None)?;
-
         let mut db = load_db()?;
-        // unwrap is safe here because the call to unlock above is guaranteed
-        // to populate these or error
-        let mut access_token = db.access_token.as_ref().unwrap().clone();
-        let mut refresh_token = db.refresh_token.as_ref().unwrap().clone();
-
-        let name = crate::actions::encrypt(name, None, None)?;
-        let username = username
-            .map(|username| crate::actions::encrypt(username, None, None))
-            .transpose()?;
-        let password = crate::actions::encrypt(&password, None, None)?;
-        let uris: Vec<_> = uris
-            .iter()
-            .map(|uri| {
-                Ok(rbw::db::Uri {
-                    uri: crate::actions::encrypt(&uri.0, None, None)?,
-                    match_type: uri.1,
-                    checksum: None,
-                })
-            })
-            .collect::<anyhow::Result<_>>()?;
-
-        let mut folder_id = None;
-        if let Some(folder_name) = folder {
-            let (tokens, folders) =
-                rbw::actions::list_folders(&access_token, &refresh_token)?;
-            if let Some(tokens) = tokens {
-                access_token = tokens.access_token;
-                db.access_token = Some(access_token.clone());
-                if let Some(new_refresh_token) = tokens.refresh_token {
-                    refresh_token = new_refresh_token;
-                    db.refresh_token = Some(refresh_token.clone());
-                }
-                save_db(&db)?;
-            }
-
-            let folders: Vec<(String, String)> = folders
-                .iter()
-                .cloned()
-                .map(|(id, name)| {
-                    Ok((id, crate::actions::decrypt(&name, None, None)?))
-                })
-                .collect::<anyhow::Result<_>>()?;
-
-            for (id, name) in folders {
-                if name == folder_name {
-                    folder_id = Some(id);
-                }
-            }
-            if folder_id.is_none() {
-                let (tokens, id) = rbw::actions::create_folder(
-                    &access_token,
-                    &refresh_token,
-                    &crate::actions::encrypt(folder_name, None, None)?,
-                )?;
-                if let Some(tokens) = tokens {
-                    access_token = tokens.access_token;
-                    db.access_token = Some(access_token.clone());
-                    if let Some(new_refresh_token) = tokens.refresh_token {
-                        refresh_token = new_refresh_token;
-                        db.refresh_token = Some(refresh_token.clone());
-                    }
-                    save_db(&db)?;
-                }
-                folder_id = Some(id);
-            }
-        }
-
-        let (tokens, _) = rbw::actions::add(
-            &access_token,
-            &refresh_token,
-            &name,
-            &rbw::db::EntryData::Login {
-                username,
-                password: Some(password),
-                uris,
-                totp: None,
-                fido2_credentials: Vec::new(),
-                extras: rbw::db::LoginExtras::default(),
-            },
-            &[],
-            None,
-            folder_id.as_deref(),
-        )?;
-
-        after_server_write(&mut db, tokens)?;
+        let cipher = new_entry_template(
+            Some(name),
+            username,
+            uris,
+            folder,
+            Some(&password),
+            false,
+            false,
+        );
+        add_entry_in(&mut db, &cipher, &collection_ids)?;
     }
 
     Ok(())

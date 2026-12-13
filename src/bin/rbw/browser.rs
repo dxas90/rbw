@@ -2753,6 +2753,39 @@ mod tests {
     }
 
     #[test]
+    fn save_in_collections_carries_the_new_items_collections() {
+        let request: super::Request =
+            serde_json::from_value(serde_json::json!({
+                "id": 1, "action": "save_in_collections", "item": null,
+                "revision": null, "collections": ["c1", "c2"],
+                "cipher": {"name": "n", "data": {"type": "login"}}
+            }))
+            .unwrap();
+        let super::Operation::Save { collections, .. } = request.operation
+        else {
+            panic!("not a save");
+        };
+        assert_eq!(collections, ["c1", "c2"]);
+        // A plain save (an older popup) has none: the personal vault.
+        let request: super::Request =
+            serde_json::from_value(serde_json::json!({
+                "id": 2, "action": "save", "item": null, "revision": null,
+                "cipher": {"name": "n", "data": {"type": "login"}}
+            }))
+            .unwrap();
+        let super::Operation::Save { collections, .. } = request.operation
+        else {
+            panic!("not a save");
+        };
+        assert_eq!(collections, Vec::<String>::new());
+        let request: super::Request = serde_json::from_value(
+            serde_json::json!({"id": 3, "action": "collections"}),
+        )
+        .unwrap();
+        assert!(matches!(request.operation, super::Operation::Collections));
+    }
+
+    #[test]
     fn save_keeps_stored_values_for_omitted_keys() {
         let previous = parse_save(serde_json::json!({
             "name": "id", "reprompt": true,

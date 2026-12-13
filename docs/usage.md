@@ -346,7 +346,8 @@ Archived entries are hidden by default, same as trashed ones -- see
   and attachments.
 * `rbw copy <entry> --to ACCOUNT` (alias `cp`): the same as `move --keep`.
 
-`rbw add --collection COLLECTION` (repeat it for several) creates a new entry
+`rbw add --collection COLLECTION` (repeat it for several; `rbw generate NAME
+--collection COLLECTION` takes it too) creates a new entry
 straight in an organization's collections instead of the personal vault,
 encrypted with the organization's key; `--org` narrows the collection names
 to one organization. The browser extension's editor and the TUI's new-item
