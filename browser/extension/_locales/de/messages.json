@@ -2180,6 +2180,9 @@
   "orDropItHereEncrypted": {
     "message": "oder hierher ziehen · wird vor dem Hochladen verschlüsselt"
   },
+  "personalVault": {
+    "message": "Persönlicher Tresor"
+  },
   "organization": {
     "message": "Organisation"
   },

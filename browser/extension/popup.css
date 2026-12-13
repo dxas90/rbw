@@ -999,3 +999,40 @@ html[data-page=locked] button.avatar { animation:rage-shake 1.8s linear infinite
 .follow-picker { display:flex; gap:8px; margin-top:8px; }
 .follow-picker input { flex:1; min-width:0; }
 .follow-picker button { margin:0; }
+/* The editor's type tiles, and the collapsible card with account,
+   collections and folder; its summary repeats them as chips. */
+.type-tiles { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:6px; margin:4px 0 10px; }
+.type-tile { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; min-height:56px; padding:6px 2px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--muted); font-size:11px; line-height:1.2; text-align:center; }
+.type-tile .svg-icon { width:19px; height:19px; }
+.type-tile:hover:not(:disabled) { color:var(--text); border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.type-tile[aria-pressed=true] { color:var(--text); border-color:var(--accent); background:var(--accent-soft); }
+.type-tile:disabled { cursor:default; }
+.type-tile:disabled:not([aria-pressed=true]) { opacity:.4; }
+.edit-placement { margin:12px 0; border:1px solid var(--line); border-radius:12px; background:var(--panel); }
+.edit-placement > summary { display:flex; align-items:center; gap:8px; padding:9px 11px; cursor:pointer; list-style:none; border-radius:12px; }
+.edit-placement > summary::-webkit-details-marker { display:none; }
+.edit-placement > summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.edit-placement > summary > [data-icon] { display:inline-flex; color:var(--muted); transition:transform .15s; }
+.edit-placement > summary > [data-icon] svg { width:16px; height:16px; }
+.edit-placement[open] > summary > [data-icon] { transform:rotate(180deg); }
+.placement-chips { display:flex; gap:6px; flex:1; min-width:0; overflow:hidden; }
+.placement-chips .meta-chip { flex:0 1 auto; min-width:0; }
+.placement-chips .meta-chip:first-child[style*="--account-color"] { flex:none; }
+.placement-chips .meta-chip strong { min-width:0; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.placement-chips .dot, .account-pill .dot { flex:none; width:9px; height:9px; border-radius:50%; background:var(--account-color); }
+.placement-body { padding:4px 12px 2px; border-top:1px solid var(--line); }
+.placement-body > label, .placement-body > div { margin:10px 0; }
+.placement-label { display:block; margin:0 0 6px; }
+.placement-group { padding:8px 0 2px; color:var(--muted); font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
+#edit-collections .settings-card { padding:0 12px; background:var(--bg); }
+#edit-collections .hint { margin:6px 0 0; }
+#edit-collections:empty { display:none; }
+.account-picker { display:flex; flex-wrap:wrap; gap:6px; }
+.account-pill { display:inline-flex; align-items:center; gap:7px; min-height:32px; padding:0 12px; border:1px solid var(--line); border-radius:999px; background:var(--bg); color:var(--text); font-size:13px; }
+.account-pill .svg-icon { width:12px; height:12px; color:var(--muted); }
+.account-pill:hover { border-color:color-mix(in srgb, var(--account-color) 60%, var(--line)); }
+.account-pill[aria-checked=true] { border-color:var(--account-color); background:color-mix(in srgb, var(--account-color) 16%, transparent); box-shadow:inset 0 0 0 1px var(--account-color); }
+@media (prefers-reduced-motion:reduce) { .edit-placement > summary > [data-icon] { transition:none; } }
+
+/* Marks where the result rows still being drawn go. */
+.items-tail { display: none; }

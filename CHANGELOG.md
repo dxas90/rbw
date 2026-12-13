@@ -2,6 +2,32 @@
 
 ## [Unreleased]
 
+### Changed
+
+* The browser extension's item editor shows the type as tiles above the
+  name, and the account (as colored pills), collections and folder in a
+  card that starts collapsed and sums them up in one line.
+
+### Fixed
+
+* A short search in the browser extension (one or two letters, matching
+  much of the vault) took seconds: rbw-browser decrypted each hit's URIs
+  one agent call at a time for its favicon, though the search had them
+  already. The popup also no longer lists every account to fill its
+  filter menus before the first search (it does so when the filters are
+  opened), keeps one search in flight instead of queueing one per
+  keystroke, and narrows the shown list while rbw answers.
+* The browser extension updates its toolbar icon, badge and title only
+  when they change.
+* Searching in the browser extension is faster: with "All accounts" the
+  accounts are searched at the same time instead of one after another,
+  and their lock states checked at once; collection names are decrypted
+  with the rest of the search; the popup draws the first rows at once and
+  the rest frame by frame.
+* rbw-agent decrypts a batch (as a browser search sends: thousands of
+  values) under one look at its keys, unwraps each item key once and uses
+  several CPU cores, instead of one full decryption per value.
+
 ## [2.56.1] - 2026-12-13
 
 ### Added

@@ -290,18 +290,32 @@ async function toolbarBitmaps() {
   syncAnimation.bitmaps ||= Promise.all([16, 32, 48].map(async size => [size, await createImageBitmap(await (await fetch(api.runtime.getURL(icons[size] || `icons/toolbar-${size}.png`))).blob())]));
   return syncAnimation.bitmaps;
 }
+// Toolbar button updates only when something changes: each one redraws the
+// button, and a popup open asks for the status (and so the badge) again.
+let restingIcon = null;
+const actionState = new Map();
+function setAction(kind, details) {
+  const key = `${kind}:${details.tabId ?? ""}`, value = JSON.stringify(details);
+  if (actionState.get(key) === value) return;
+  actionState.set(key, value);
+  Promise.resolve(api.action[kind](details)).catch(() => { actionState.delete(key); });
+}
+function forgetActionState(tabId) { for (const key of actionState.keys()) if (key.endsWith(`:${tabId}`)) actionState.delete(key); }
 // The icon at rest: red eyes while the vault is locked, the packaged icon otherwise.
 async function restoreIcon() {
   try {
     if (syncAnimation.active || hopAnimation.running) return;
-    if (vaultUnlocked === false) await api.action.setIcon({ imageData: await redEyeImages() });
+    const wanted = vaultUnlocked === false ? "locked" : "default";
+    if (restingIcon === wanted) return;
+    restingIcon = wanted;
+    if (wanted === "locked") await api.action.setIcon({ imageData: await redEyeImages() });
     else await api.action.setIcon({ path: api.runtime.getManifest().action?.default_icon });
-  } catch (_) { /* Cosmetic only. */ }
+  } catch (_) { restingIcon = null; }
 }
 const sync = spinner(syncAnimation, async angle => {
   try {
     const bitmaps = await toolbarBitmaps(); if (!syncAnimation.active) return;
-    await api.action.setIcon({ imageData: Object.fromEntries(bitmaps.map(([size, bitmap]) => [size, syncFrame(bitmap, size, angle)])) });
+    restingIcon = null; await api.action.setIcon({ imageData: Object.fromEntries(bitmaps.map(([size, bitmap]) => [size, syncFrame(bitmap, size, angle)])) });
   } catch (_) { /* Cosmetic only. */ }
 }, spinning => { if (spinning) badge(); else { restoreIcon(); badge(); } });
 const syncStarted = sync.begin, syncFinished = sync.end;
@@ -313,7 +327,7 @@ async function hopIcon(prefs) {
   hopAnimation.running = true;
   try {
     const bitmaps = await toolbarBitmaps();
-    await playHop(t => api.action.setIcon({ imageData: Object.fromEntries(bitmaps.map(([size, bitmap]) => [size, hopFrame(bitmap, size, t)])) }), () => syncAnimation.active);
+    restingIcon = null; await playHop(t => api.action.setIcon({ imageData: Object.fromEntries(bitmaps.map(([size, bitmap]) => [size, hopFrame(bitmap, size, t)])) }), () => syncAnimation.active);
   } catch (_) { /* Cosmetic only. */ } finally {
     hopAnimation.running = false;
     restoreIcon();
@@ -470,10 +484,10 @@ function badge(tabId) {
   const partial = !locked && lockedAccounts.length > 0;
   const partialTitle = t("actionTitlePartial", lockedAccounts.join(", "));
   if (tabId === undefined) {
-    Promise.resolve(api.action.setBadgeBackgroundColor({ color: locked ? "#b3261e" : partial ? "#87642a" : "#555555" })).catch(() => {});
-    Promise.resolve(api.action.setBadgeText({ text: locked || partial ? "L" : "" })).catch(() => {});
+    setAction("setBadgeBackgroundColor", { color: locked ? "#b3261e" : partial ? "#87642a" : "#555555" });
+    setAction("setBadgeText", { text: locked || partial ? "L" : "" });
     restoreIcon();
-    Promise.resolve(api.action.setTitle({ title: locked ? t("actionTitleLocked") : partial ? partialTitle : "rbw" })).catch(() => {});
+    setAction("setTitle", { title: locked ? t("actionTitleLocked") : partial ? partialTitle : "rbw" });
     for (const id of new Set([...badgeTabs, ...suggestionCounts.keys(), ...[...pending.values()].map(p => p.tabId), ...offers.keys()])) badge(id);
     return;
   }
@@ -482,10 +496,10 @@ function badge(tabId) {
   const offer = offers.has(tabId);
   const syncFailed = !!passkeySyncFailure;
   const count = suggestionCounts.get(tabId)?.count || 0;
-  Promise.resolve(api.action.setBadgeBackgroundColor({ tabId, color: locked || syncFailed ? "#b3261e" : approval || offer || partial ? "#87642a" : "#555555" })).catch(() => {});
+  setAction("setBadgeBackgroundColor", { tabId, color: locked || syncFailed ? "#b3261e" : approval || offer || partial ? "#87642a" : "#555555" });
   const text = locked ? "L" : syncAnimation.active ? "" : approval || offer || syncFailed ? "!" : partial ? "L" : count ? (count > 99 ? "99+" : String(count)) : "";
-  Promise.resolve(api.action.setBadgeText({ tabId, text })).catch(() => {});
-  Promise.resolve(api.action.setTitle({ tabId, title: locked ? t("actionTitleLocked") : approval ? t("actionTitleApproval") : offer ? t("actionTitleOffer") : syncFailed ? t("actionTitleSyncFailed") : partial ? partialTitle : count ? tn("actionTitleMatches", count) : "rbw" })).catch(() => {});
+  setAction("setBadgeText", { tabId, text });
+  setAction("setTitle", { tabId, title: locked ? t("actionTitleLocked") : approval ? t("actionTitleApproval") : offer ? t("actionTitleOffer") : syncFailed ? t("actionTitleSyncFailed") : partial ? partialTitle : count ? tn("actionTitleMatches", count) : "rbw" });
 }
 async function updateSuggestionsBadge(tabId, knownTab) {
   const token = {}; badgeRequests.set(tabId, token);
@@ -1338,8 +1352,10 @@ api.tabs.onRemoved.addListener(tabId => {
   for (const [id, p] of pending) if (p.tabId === tabId) finish(id, { error: "Page closed." });
   closeTabInlineSessions(tabId);
   const offer = offers.get(tabId); if (offer) { rememberUnsaved(offer); offers.delete(tabId); badge(); }
-  badgeTabs.delete(tabId);
+  badgeTabs.delete(tabId); forgetActionState(tabId);
 });
+// Firefox drops a tab's own badge and title when the tab loads a new page.
+api.tabs.onUpdated.addListener((tabId, change) => { if (change.url || change.status === "loading") forgetActionState(tabId); });
 // Closing a dedicated approval window declines its request, as nothing
 // else would show it.
 api.windows.onRemoved.addListener(windowId => {
@@ -1488,7 +1504,7 @@ async function generateToClipboard() {
     await notifyFill(tab, notice);
   } catch (_) {
     // Internal pages take no overlay: flash the toolbar badge instead.
-    api.action.setBadgeText({ text: notice.error ? "!" : "✓" }).catch(() => {});
+    setAction("setBadgeText", { text: notice.error ? "!" : "✓" });
     setTimeout(() => refreshActiveBadge().catch(() => {}), 2500);
   }
 }

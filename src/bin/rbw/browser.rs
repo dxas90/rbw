@@ -835,18 +835,66 @@ fn merged_lookup(
     transfers: &mut attachments::Transfers,
 ) -> anyhow::Result<Value> {
     let states = scoped_states(scope)?;
-    let mut parts = Vec::new();
-    for state in states.iter().filter(|s| s.unlocked && !s.excluded) {
-        let request = Request {
+    let names = states
+        .iter()
+        .filter(|s| s.unlocked && !s.excluded)
+        .map(|s| s.name.clone())
+        .collect::<Vec<_>>();
+    let request = |name: &str| -> anyhow::Result<Request> {
+        Ok(Request {
             id: 0,
             accounts: None,
-            account: Some(state.name.clone()),
+            account: Some(name.to_owned()),
             operation: lookup_copy(operation)?,
+        })
+    };
+    // A search looks through every account at once, each on a thread bound
+    // to its account (it touches no transfers); one after another, a search
+    // took as long as all accounts together.
+    let answers =
+        if names.len() > 1 && matches!(operation, Operation::Search { .. }) {
+            let requests = names
+                .iter()
+                .map(|name| request(name))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            std::thread::scope(|scope| {
+                // Collected first: every thread starts before the first join.
+                #[allow(clippy::needless_collect)]
+                let handles = names
+                    .iter()
+                    .zip(requests)
+                    .map(|(name, request)| {
+                        scope.spawn(move || {
+                            actions::bind_thread_account(Some(name.clone()));
+                            dispatch(
+                                request,
+                                &mut attachments::Transfers::default(),
+                            )
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle.join().unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!("account search panicked"))
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+        } else {
+            let mut answers = Vec::new();
+            for name in &names {
+                answers.push(dispatch(request(name)?, transfers));
+            }
+            answers
         };
-        match dispatch(request, transfers) {
-            Ok(value) => parts.push((state.name.clone(), value)),
+    let mut parts = Vec::new();
+    for (name, answer) in names.into_iter().zip(answers) {
+        match answer {
+            Ok(value) => parts.push((name, value)),
             Err(error) => {
-                log::warn!("skipping account '{}': {error:#}", state.name);
+                log::warn!("skipping account '{name}': {error:#}");
             }
         }
     }
@@ -1233,6 +1281,7 @@ fn dispatch(
                     // alongside passwords, notes, TOTP seeds or custom fields.
                     let metadata = search_metadata(
                         &db.entries,
+                        &db.collections,
                         view.as_deref(),
                         kind.as_deref(),
                         !query.trim().is_empty(),
@@ -1492,7 +1541,11 @@ fn dispatch(
                                 hits,
                             )
                         };
-                        let icon_origin = login_icon_origin(entry);
+                        // From the batch: one agent call per URI made a
+                        // short query with many hits take seconds.
+                        let icon_origin = login_icon_origin(entry, |uri| {
+                            decrypt(entry, uri).ok()
+                        });
                         // For a passkey made in one of the site's logins:
                         // whether that login skips the master password.
                         let skip_password = site_only
@@ -1519,7 +1572,7 @@ fn dispatch(
                     });
                     let total = items.len();
                     items.truncate(200);
-                    let collections = db.collections.iter().map(|c| Ok(json!({"id": c.id, "name": actions::decrypt(&c.name, None, Some(&c.org_id))?}))).collect::<anyhow::Result<Vec<_>>>()?;
+                    let collections = db.collections.iter().map(|c| Ok(json!({"id": c.id, "name": metadata.get(&c.name, None, Some(&c.org_id))?}))).collect::<anyhow::Result<Vec<_>>>()?;
                     Ok(
                         json!({"items": items, "limit": 200, "total": total, "folders": folders, "collections": collections}),
                     )
@@ -2325,7 +2378,7 @@ fn audit_item(
         "id": entry.id,
         "type": "login",
         "favorite": entry.favorite,
-        "iconOrigin": login_icon_origin(entry),
+        "iconOrigin": login_icon_origin(entry, |uri| decrypt(entry, uri).ok()),
         "name": decrypt(entry, &entry.name)?,
         "username": username
             .map(|u| decrypt(entry, u))
@@ -2460,6 +2513,7 @@ impl SearchMetadata {
 }
 fn search_metadata(
     entries: &[rbw::db::Entry],
+    collections: &[rbw::db::Collection],
     view: Option<&str>,
     kind: Option<&str>,
     deep: bool,
@@ -2483,6 +2537,11 @@ fn search_metadata(
             });
         }
     };
+    // The collection filter's names ride along: one agent call each was a
+    // tenth of a search.
+    for collection in collections {
+        push(&collection.name, None, Some(&collection.org_id));
+    }
     for entry in entries {
         let in_view = match view.unwrap_or("vault") {
             "all" => true,
@@ -2662,12 +2721,15 @@ fn decrypt(entry: &rbw::db::Entry, value: &str) -> anyhow::Result<String> {
 }
 
 // The site a login's favicon comes from: its first https (or localhost) URI.
-fn login_icon_origin(entry: &rbw::db::Entry) -> Option<String> {
+fn login_icon_origin(
+    entry: &rbw::db::Entry,
+    decrypt: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
     let rbw::db::EntryData::Login { uris, .. } = &entry.data else {
         return None;
     };
     uris.iter()
-        .filter_map(|uri| decrypt(entry, &uri.uri).ok())
+        .filter_map(|uri| decrypt(&uri.uri))
         .filter_map(|uri| rbw::uri_match::web_url(&uri))
         .find(|uri| {
             uri.scheme() == "https"

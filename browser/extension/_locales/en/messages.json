@@ -2180,6 +2180,9 @@
   "orDropItHereEncrypted": {
     "message": "or drop it here · encrypted before upload"
   },
+  "personalVault": {
+    "message": "Personal vault"
+  },
   "organization": {
     "message": "Organization"
   },

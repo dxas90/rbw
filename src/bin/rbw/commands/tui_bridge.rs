@@ -474,17 +474,39 @@ pub fn account_states(
 ) -> anyhow::Result<Vec<AccountState>> {
     let config = rbw::config::Config::load()?;
     let primary = config.primary_account_name();
-    let mut out = Vec::new();
-    for account in config.accounts() {
-        crate::actions::set_active_account(Some(account.name.clone()))?;
-        out.push(AccountState {
+    let accounts = config.accounts();
+    // Asked of the agent all at once, each from a thread bound to its
+    // account: one after another (and loading the config again for each),
+    // this held up every search of the browser extension.
+    let unlocked = std::thread::scope(|scope| {
+        // Collected first: every thread starts before the first join.
+        #[allow(clippy::needless_collect)]
+        let handles = accounts
+            .iter()
+            .map(|account| {
+                let name = account.name.clone();
+                scope.spawn(move || {
+                    crate::actions::bind_thread_account(Some(name));
+                    active_account_unlocked()
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or(false))
+            .collect::<Vec<_>>()
+    });
+    let out = accounts
+        .into_iter()
+        .zip(unlocked)
+        .map(|(account, unlocked)| AccountState {
             primary: account.name == primary,
-            unlocked: active_account_unlocked(),
+            unlocked,
             excluded: account.excluded_from(ctx),
             policy: account.unlock.policy,
             name: account.name,
-        });
-    }
+        })
+        .collect();
     crate::actions::set_active_account(None)?;
     Ok(out)
 }

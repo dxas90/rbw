@@ -49,6 +49,8 @@ const initialSettings = new URLSearchParams(location.search).get("settings") ===
 const initialGenerator = new URLSearchParams(location.search).get("page") === "generator";
 const initialEdit = new URLSearchParams(location.search).get("edit");
 let epoch = 0, timer, currentPage = "vault", currentItem = null, currentDetail = null, detailFrom = null, healthScroll = 0, sendCount = 0, healthState = "idle", healthRun = 0, unlocked = false, preference = {}, approvalId = new URLSearchParams(location.search).get("request");
+// The last list rbw sent, narrowed locally while typing.
+let lastRender = null, renderEpoch = 0;
 let accountNames = [], accountStates = [], allAccounts = [], cliAccountColors = {}, primaryAccount = "";
 const colorOf = name => accountColor(name, allAccounts, preference.accountColors, cliAccountColors);
 const needsPassword = new Set(); // locked accounts whose row shows a password field
@@ -283,6 +285,7 @@ api?.storage?.onChanged?.addListener((changes, area) => {
   applyTheme(preference.theme); applyTabs();
 });
 function clearVault() {
+  lastRender = null;
   facetsGeneration++; vaultListed = false; stopTotp(); sendCount = 0; document.documentElement.removeAttribute("data-send-empty"); healthState = "idle"; ++healthRun;
   faviconObserver.disconnect();
   ++epoch; currentItem = null; currentDetail = null;
@@ -720,14 +723,18 @@ async function search(retry = false) {
   const result = await request("search", filters);
   if (current !== epoch) return;
   renderSearch(result); remember();
-  // The menus follow after the list is shown.
-  await loadFacets(result); if (current !== epoch) return;
+  // The menus follow after the list is shown. With several accounts they
+  // cost one listing of each account, which would hold up the next search
+  // (rbw-browser answers one request at a time), so they wait until the
+  // filters are open or in use.
+  if (!several() || $("folder").value || $("collection").value || !$("filters").hidden) { await loadFacets(result); if (current !== epoch) return; }
   if (!validFilters() && !retry) { syncChips(); return search(true); }
   syncChips();
 }
 // Whether the archived and trash section of the search is open (it starts closed).
 let inactiveOpen = false;
-function renderSearch(result) {
+function renderSearch(result, preview = false) {
+  if (!preview) lastRender = { query: $("query").value.trim().toLowerCase(), result };
   clearItemSelection();
   syncChips();
   $("folder-list").replaceChildren(...result.folders.map(f => new Option(f)));
@@ -744,12 +751,25 @@ function renderSearch(result) {
   const groups = new Map(sections.map(([key]) => [key, []]));
   for (const item of live) (groups.get(item.matched ? "suggestions" : item.type) || groups.get("login")).push(item);
   faviconObserver.disconnect(); $("items").replaceChildren();
+  // The first rows show at once, the rest follow frame by frame; a newer
+  // render drops what is left of this one.
+  const rows = [];
   for (const [key, title, favoriteTitle] of sections) {
     const items = groups.get(key); if (!items.length) continue;
     const heading = favorites ? favoriteTitle : title;
-    $("items").append(element("h3", `${heading} · ${items.length}`));
-    for (const item of items) $("items").append(itemRow(item));
+    rows.push(() => element("h3", `${heading} · ${items.length}`));
+    for (const item of items) rows.push(() => itemRow(item));
   }
+  const render = ++renderEpoch;
+  const draw = count => {
+    if (render !== renderEpoch) return;
+    const part = document.createDocumentFragment();
+    for (const row of rows.splice(0, count)) part.append(row());
+    $("items").insertBefore(part, $("items-tail"));
+    if (rows.length) requestAnimationFrame(() => draw(80));
+  };
+  const tail = element("div", null, "items-tail"); tail.id = "items-tail"; $("items").append(tail);
+  draw(40);
   if (!live.length) {
     const empty = element("div", null, "empty");
     // Favorites + suggestions is empty for an account without favorites: offer the rest.
@@ -1646,6 +1666,7 @@ $("edit-folder-select").onchange = () => {
   const creating = $("edit-folder-select").value === NEW_FOLDER;
   $("edit-folder-new").hidden = !creating; $("edit-folder").required = creating;
   if (creating) $("edit-folder").focus();
+  updatePlacementSummary();
 };
 // Collections are edited with the item, not in the read-only view. A
 // personal item moves into an organization's collection from the Move
@@ -1653,10 +1674,10 @@ $("edit-folder-select").onchange = () => {
 function renderEditCollections(detail) {
   const box = $("edit-collections"); box.replaceChildren();
   if (!currentItem || !detail?.org_id || !detail?.collection_options?.length) return;
-  box.append(element("h3", t("collections")));
+  box.append(element("span", t("collections"), "placement-label"));
   const card = element("div", null, "settings-card switch-list");
   for (const collection of detail.collection_options) {
-    const row = element("label", null, "switch-row"); const input = element("input", null, "switch"); input.type = "checkbox"; input.value = collection.id; input.checked = (detail.collection_ids || []).includes(collection.id);
+    const row = element("label", null, "switch-row"); const input = element("input", null, "switch"); input.type = "checkbox"; input.value = collection.id; input.dataset.name = collection.name; input.checked = (detail.collection_ids || []).includes(collection.id);
     row.append(element("span", collection.name), input); card.append(row);
   }
   box.append(card);
@@ -1670,18 +1691,68 @@ async function renderNewCollections(chosen = []) {
   if (currentItem) return;
   let options;
   try { options = await request("collections", $("edit-account-row").hidden ? {} : { account: $("edit-account").value }); } catch (_) { return; }
-  if (generation !== newCollectionsGeneration || currentItem || !Array.isArray(options) || !options.length) return;
-  const severalOrgs = new Set(options.map(c => c.org_id)).size > 1;
+  if (generation !== newCollectionsGeneration || currentItem || !Array.isArray(options) || !options.length) { updatePlacementSummary(); return; }
+  // The list comes sorted by organization: each one gets a heading.
   const card = element("div", null, "settings-card switch-list");
+  let org = null;
   for (const collection of options) {
-    const row = element("label", null, "switch-row"); const input = element("input", null, "switch"); input.type = "checkbox"; input.value = collection.id; input.dataset.org = collection.org_id; input.checked = chosen.includes(collection.id);
+    if (collection.org_id !== org) { org = collection.org_id; card.append(element("div", collection.organization || t("organization"), "placement-group")); }
+    const row = element("label", null, "switch-row"); const input = element("input", null, "switch"); input.type = "checkbox"; input.value = collection.id; input.dataset.org = collection.org_id; input.dataset.name = collection.name; input.checked = chosen.includes(collection.id);
     // An item belongs to one organization: ticking a collection unticks those of the others.
     input.onchange = () => { if (input.checked) for (const other of card.querySelectorAll("input")) if (other.dataset.org !== collection.org_id) other.checked = false; };
-    row.append(element("span", severalOrgs ? `${collection.organization || t("organization")} · ${collection.name}` : collection.name), input); card.append(row);
+    row.append(element("span", collection.name), input); card.append(row);
   }
-  box.append(element("h3", t("collections")), element("p", t("newItemCollectionsHint"), "hint"), card);
+  box.append(element("span", t("collections"), "placement-label"), card, element("p", t("newItemCollectionsHint"), "hint"));
+  updatePlacementSummary();
 }
-$("edit-account").addEventListener("change", () => { if (!currentItem) renderNewCollections(); });
+$("edit-account").addEventListener("change", () => { renderAccountPicker(); updatePlacementSummary(); if (!currentItem) renderNewCollections(); });
+// The type as tiles above the name: it decides which fields follow. The
+// hidden select stays the source of truth.
+const TYPE_TILES = [["login", "login", "key"], ["card", "card", "card"], ["identity", "identity", "identity"], ["secure_note", "secureNote", "note"], ["ssh_key", "sshKey", "terminal"]];
+function renderTypeTiles() {
+  const select = $("edit-type");
+  $("edit-type-tiles").replaceChildren(...TYPE_TILES.map(([value, key, name]) => {
+    const tile = element("button", null, "type-tile"); tile.type = "button"; tile.disabled = select.disabled;
+    tile.setAttribute("aria-pressed", String(select.value === value));
+    tile.append(icon(name), element("span", t(key)));
+    tile.onclick = () => { if (select.disabled || select.value === value) return; select.value = value; select.onchange(); };
+    return tile;
+  }));
+}
+// Where a new item goes: one pill per account, in its color.
+function renderAccountPicker() {
+  const select = $("edit-account");
+  $("edit-account-picker").replaceChildren(...[...select.options].map(({ value: name }) => {
+    const pill = element("button", null, "account-pill"); pill.type = "button";
+    pill.setAttribute("role", "radio"); pill.setAttribute("aria-checked", String(select.value === name));
+    pill.style.setProperty("--account-color", colorOf(name));
+    pill.append(element("span", null, "dot"), element("span", name));
+    if (accountStates.find(state => state.name === name)?.unlocked === false) { const lock = icon("lock"); lock.setAttribute("aria-label", t("locked")); pill.title = t("locked"); pill.append(lock); }
+    pill.onclick = () => { if (select.value === name) return; select.value = name; select.dispatchEvent(new Event("change", { bubbles: true })); };
+    return pill;
+  }));
+}
+// The collapsed card's summary: account, collections and folder as chips.
+function updatePlacementSummary() {
+  const chips = [];
+  const chip = (name, text, color, title = text) => {
+    const el = element("span", null, "meta-chip"); el.title = title;
+    if (color) { el.style.setProperty("--account-color", color); el.append(element("span", null, "dot")); } else el.append(icon(name));
+    el.append(element("strong", text)); chips.push(el);
+  };
+  const account = currentItem ? (accountNames.length > 1 ? currentDetail?.account : null) : ($("edit-account-row").hidden ? null : $("edit-account").value);
+  if (account) chip("vault", account, colorOf(account));
+  const inputs = [...$("edit-collections").querySelectorAll("input")], chosen = inputs.filter(input => input.checked).map(input => input.dataset.name);
+  // Several collections show as the first one and a count, so the summary stays one line.
+  if (chosen.length) chip("collections", chosen.length > 1 ? `${chosen[0]} +${chosen.length - 1}` : chosen[0], null, chosen.join(", "));
+  else if (inputs.length && !currentItem) chip("collections", t("personalVault"));
+  chip("folder", editFolder() || t("noFolder"));
+  $("edit-placement-summary").replaceChildren(...chips);
+}
+$("edit-collections").addEventListener("change", updatePlacementSummary);
+$("edit-folder").addEventListener("input", updatePlacementSummary);
+// A required field inside the closed card could not be shown otherwise.
+$("edit-folder").addEventListener("invalid", () => { $("edit-placement").open = true; });
 function editedCollections() {
   const inputs = [...$("edit-collections").querySelectorAll("input")];
   return inputs.length ? inputs.filter(input => input.checked).map(input => input.value) : null;
@@ -1707,8 +1778,9 @@ function editItem(fresh = false, draft = null, defaults = null) {
   $("edit-name").value = cipher.name; setEditFolder(cipher.folder || ""); $("edit-notes").value = cipher.notes || "";
   // New items choose their account; existing ones stay where they are.
   $("edit-account-row").hidden = !!currentItem || accountNames.length < 2;
-  if (!$("edit-account-row").hidden) fillAccountSelect($("edit-account"), null, draft?.account);
-  $("edit-type").value = cipher.data.type; $("edit-type").disabled = !!currentDetail?.passkeys.length;
+  if (!$("edit-account-row").hidden) { fillAccountSelect($("edit-account"), null, draft?.account); renderAccountPicker(); }
+  $("edit-type").value = cipher.data.type; $("edit-type").disabled = !!currentDetail?.passkeys.length; renderTypeTiles();
+  $("edit-placement").open = false;
   $("edit-uris").replaceChildren(); for (const uri of cipher.data.uris || []) addUri(uri);
   if (!$("edit-uris").children.length) addUri();
   labelUriDefaults().catch(() => {});
@@ -1739,6 +1811,7 @@ function editItem(fresh = false, draft = null, defaults = null) {
   renderEditPasskeys();
   renderAttachments(currentDetail, currentItem);
   if (currentItem) renderEditCollections(currentDetail); else renderNewCollections(draft?.collections || []);
+  updatePlacementSummary();
   renderEditFields(cipher.data); show("editor"); $("edit-name").focus();
   // A resumed draft keeps the revision it started from, so saving still
   // refuses to overwrite changes made elsewhere in the meantime.
@@ -2112,8 +2185,43 @@ $("vault").addEventListener("keydown", event => {
     (event.shiftKey ? target.querySelector(".item-fill") : target.querySelector(".item-main"))?.click();
   }
 });
-$("query").oninput = () => { remember(); clearTimeout(timer); ++epoch; timer = setTimeout(() => attempt(search), 180); };
-for (const chip of document.querySelectorAll("#filters .chip")) chip.onclick = () => showMenu(chip);
+// Typing narrows what is already shown at once: a longer query only drops
+// hits, so the list filters locally on the names and hits rbw returned, and
+// rbw's own answer replaces it a moment later.
+function localRanges(text, terms) {
+  const lower = String(text || "").toLowerCase(), ranges = [];
+  for (const term of terms) for (let at = lower.indexOf(term); at >= 0; at = lower.indexOf(term, at + term.length)) ranges.push([at, at + term.length]);
+  ranges.sort((a, b) => a[0] - b[0]);
+  return ranges.reduce((out, range) => { const last = out[out.length - 1]; if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]); else out.push(range); return out; }, []);
+}
+function narrowShown() {
+  const query = $("query").value.trim().toLowerCase();
+  if (!query) return;
+  const complete = result => result && result.total <= result.limit;
+  const source = lastRender?.query && query.startsWith(lastRender.query) && complete(lastRender.result) ? lastRender.result : null;
+  if (!source) return;
+  const terms = query.split(/\s+/).filter(Boolean);
+  const items = source.items.flatMap(item => {
+    const texts = [item.name, item.username, ...(Array.isArray(item.hits) ? item.hits.map(hit => hit.text) : [])].map(text => String(text || "").toLowerCase());
+    if (!terms.every(term => texts.some(text => text.includes(term)))) return [];
+    return [{ ...item, nameRanges: localRanges(item.name, terms), userRanges: localRanges(item.username, terms), hits: (item.hits || []).map(hit => ({ ...hit, ranges: localRanges(hit.text, terms) })).filter(hit => hit.ranges.length) }];
+  });
+  renderSearch({ ...source, items, total: items.length }, true);
+}
+// rbw-browser answers one request at a time, so searches sent per keystroke
+// queue behind each other and the one for what was typed last comes last.
+// One search runs at a time; whatever was typed meanwhile follows at once.
+let typedSearch = null, typedAgain = false;
+function searchTyped() {
+  if (typedSearch) { typedAgain = true; return; }
+  typedAgain = false;
+  typedSearch = attempt(search).finally(() => { typedSearch = null; if (typedAgain) searchTyped(); });
+}
+$("query").oninput = () => { remember(); clearTimeout(timer); ++epoch; narrowShown(); if (typedSearch) typedAgain = true; else timer = setTimeout(searchTyped, 30); };
+for (const chip of document.querySelectorAll("#filters .chip")) chip.onclick = () => attempt(async () => {
+  if (["folder", "collection"].includes(chip.dataset.filter) && lastRender) await loadFacets(lastRender.result);
+  showMenu(chip);
+});
 $("filters-clear").onclick = () => {
   for (const [id, value] of Object.entries({ view: "home", folder: "", collection: "", kind: "" })) $(id).value = value;
   // With several accounts "All accounts" is the default; picking it reloads the list itself.
@@ -2224,7 +2332,7 @@ $("header-save-send").onclick = () => $("send-form").requestSubmit();
 
 // The SSH agent setting only means something on an SSH key.
 function showSshPresent() { $("edit-ssh-present-row").hidden = rbwFeatures.sshAgentPresentField === false || $("edit-type").value !== "ssh_key"; }
-$("edit-type").onchange = () => { renderEditFields(); showSshPresent(); refreshReferences(); };
+$("edit-type").onchange = () => { renderTypeTiles(); renderEditFields(); showSshPresent(); refreshReferences(); };
 $("add-reference").onclick = () => addReference();
 // One reference row: which field, and what gives it (#field, ITEM_ID#field or ITEM_ID).
 function addReference(name = "", value = "") {

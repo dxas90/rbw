@@ -2417,9 +2417,35 @@ pub async fn decrypt_batch(
     entries: &[rbw::protocol::DecryptRequest],
     account: &rbw::config::Account,
 ) -> anyhow::Result<bool> {
-    let mut results = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let result = decrypt_cipher(
+    // A browser search sends thousands of values at once. Decrypting them
+    // one `decrypt_cipher` call each took the state lock four times and
+    // unwrapped the item key again for every value; here the lock is taken
+    // once, each item key is unwrapped once and the values are spread over
+    // the CPU cores. Values that ask for the master password still go
+    // through `decrypt_cipher`, one by one, after the lock is released.
+    let initialized = state
+        .lock()
+        .await
+        .master_password_reprompt_initialized(&account.name);
+    if !initialized {
+        let db = load_db(account).await?;
+        let mut state = state.lock().await;
+        if !state.master_password_reprompt_initialized(&account.name) {
+            state.set_master_password_reprompt(&account.name, &db.entries);
+        }
+    }
+    let mut results: Vec<Option<rbw::protocol::DecryptResult>> = {
+        let guard = state.lock().await;
+        let state = &*guard;
+        tokio::task::block_in_place(|| {
+            decrypt_batch_unprompted(state, &account.name, entries)
+        })
+    };
+    for (entry, result) in entries.iter().zip(results.iter_mut()) {
+        if result.is_some() {
+            continue;
+        }
+        let decrypted = decrypt_cipher(
             state.clone(),
             environment,
             &entry.cipherstring,
@@ -2430,21 +2456,122 @@ pub async fn decrypt_batch(
             account,
         )
         .await;
-        results.push(match result {
-            Ok(plaintext) => {
-                rbw::protocol::DecryptResult::Success { plaintext }
-            }
-            Err(e) => rbw::protocol::DecryptResult::Failure {
-                error: format!("{e:#}"),
-            },
-        });
+        *result = Some(decrypt_result(decrypted));
     }
+    let results = results.into_iter().flatten().collect::<Vec<_>>();
 
     let all_succeeded = decrypt_batch_succeeded(&results);
     sock.send(&rbw::protocol::Response::DecryptBatch { results })
         .await?;
 
     Ok(all_succeeded)
+}
+
+fn decrypt_result(
+    result: anyhow::Result<String>,
+) -> rbw::protocol::DecryptResult {
+    match result {
+        Ok(plaintext) => rbw::protocol::DecryptResult::Success { plaintext },
+        Err(e) => rbw::protocol::DecryptResult::Failure {
+            error: format!("{e:#}"),
+        },
+    }
+}
+
+// Every value of a batch that needs no master password reprompt, decrypted
+// in parallel under one look at the state; `None` for those that do.
+fn decrypt_batch_unprompted(
+    state: &crate::state::State,
+    account: &str,
+    entries: &[rbw::protocol::DecryptRequest],
+) -> Vec<Option<rbw::protocol::DecryptResult>> {
+    let needs_reprompt = |entry: &rbw::protocol::DecryptRequest| {
+        let mut sha256 = sha2::Sha256::new();
+        sha256.update(&entry.cipherstring);
+        let hash: [u8; 32] = sha256.finalize().into();
+        state.master_password_reprompt_contains(account, &hash)
+    };
+    // Each item key once: a key's unwrapping allocates locked memory.
+    let mut item_keys: std::collections::HashMap<
+        (Option<&str>, &str),
+        anyhow::Result<rbw::locked::Keys>,
+    > = std::collections::HashMap::new();
+    for entry in entries {
+        let (Some(entry_key), Some(keys)) = (
+            entry.entry_key.as_deref(),
+            state.key(account, entry.org_id.as_deref()),
+        ) else {
+            continue;
+        };
+        item_keys
+            .entry((entry.org_id.as_deref(), entry_key))
+            .or_insert_with(|| {
+                let key_cipherstring = rbw::cipherstring::CipherString::new(
+                    entry_key,
+                )
+                .context("failed to parse individual item encryption key")?;
+                Ok(rbw::locked::Keys::new(
+                    key_cipherstring.decrypt_locked_symmetric(keys).context(
+                        "failed to decrypt individual item encryption key",
+                    )?,
+                ))
+            });
+    }
+    let decrypt = |entry: &rbw::protocol::DecryptRequest| {
+        if needs_reprompt(entry) {
+            return None;
+        }
+        let result = (|| {
+            let keys = state
+                .key(account, entry.org_id.as_deref())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "failed to find decryption keys in in-memory state"
+                    )
+                })?;
+            let entry_key = match entry.entry_key.as_deref() {
+                Some(entry_key) => {
+                    match &item_keys[&(entry.org_id.as_deref(), entry_key)] {
+                        Ok(key) => Some(key),
+                        Err(e) => return Err(anyhow::anyhow!("{e:#}")),
+                    }
+                }
+                None => None,
+            };
+            let cipherstring =
+                rbw::cipherstring::CipherString::new(&entry.cipherstring)
+                    .context("failed to parse encrypted secret")?;
+            let decrypted = cipherstring
+                .decrypt_symmetric(keys, entry_key)
+                .context("failed to decrypt encrypted secret")?;
+            String::from_utf8(decrypted)
+                .context("failed to parse decrypted secret")
+        })();
+        Some(decrypt_result(result))
+    };
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(8);
+    if threads < 2 || entries.len() < 256 {
+        return entries.iter().map(decrypt).collect();
+    }
+    let chunk = entries.len().div_ceil(threads);
+    std::thread::scope(|scope| {
+        // Collected first: every thread starts before the first join.
+        #[allow(clippy::needless_collect)]
+        let handles = entries
+            .chunks(chunk)
+            .map(|part| {
+                scope.spawn(|| part.iter().map(decrypt).collect::<Vec<_>>())
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .flat_map(|handle| {
+                handle.join().expect("batch decryption thread panicked")
+            })
+            .collect()
+    })
 }
 
 fn decrypt_batch_succeeded(results: &[rbw::protocol::DecryptResult]) -> bool {
