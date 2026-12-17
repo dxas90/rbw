@@ -382,7 +382,7 @@ where
 
         write_frame(&mut stream, br#"{"clientType":"cli"}"#).await?;
 
-        let mut rng = rand::rngs::OsRng;
+        let mut rng = rand::rng();
         let private_key = rsa::PrivateKey::new(&mut rng, 2048)
             .context("failed to generate rsa key")?;
 
@@ -700,7 +700,7 @@ mod tests {
         .unwrap();
 
         let secret: Vec<u8> = (100..164).collect(); // 64 bytes
-        let mut rng = rand::rngs::OsRng;
+        let mut rng = rand::rng();
         let encrypted_secret = client_pubkey
             .encrypt(&mut rng, rsa::Oaep::<sha1::Sha1>::new(), &secret)
             .unwrap();
