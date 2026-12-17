@@ -130,9 +130,7 @@ pub fn unlock<S: std::hash::BuildHasher>(
     Ok((key, org_keys, private_key))
 }
 
-/// Unlock using pre-derived master keys (Touch ID, YubiKey, etc.) without
-/// requiring the master password.  The caller is responsible for supplying
-/// keys that actually decrypt `protected_private_key`.
+/// Unlock using pre-derived master keys without requiring the master password.
 pub fn unlock_with_keys<S: std::hash::BuildHasher>(
     master_keys: crate::locked::Keys,
     protected_private_key: &str,
