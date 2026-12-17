@@ -51,6 +51,8 @@ struct ConnectTokenReq {
     two_factor_token: Option<String>,
     #[serde(rename = "twoFactorProvider")]
     two_factor_provider: Option<u32>,
+    #[serde(rename = "newDeviceOtp")]
+    new_device_otp: Option<String>,
     #[serde(flatten)]
     auth: ConnectTokenAuth,
 }
@@ -2332,6 +2334,7 @@ impl Client {
             device_push_token: String::new(),
             two_factor_token: None,
             two_factor_provider: None,
+            new_device_otp: None,
         };
         let client = self.reqwest_client().await?;
         let res = client
@@ -2368,6 +2371,7 @@ impl Client {
         password_hash: &crate::locked::PasswordHash,
         two_factor_token: Option<&str>,
         two_factor_provider: Option<TwoFactorProviderType>,
+        new_device_otp: Option<&str>,
     ) -> Result<(String, String, String)> {
         let connect_req = match sso_id {
             Some(sso_id) => {
@@ -2391,6 +2395,7 @@ impl Client {
                         .map(std::string::ToString::to_string),
                     two_factor_provider: two_factor_provider
                         .map(|ty| ty as u32),
+                    new_device_otp: None,
                 }
             }
             None => ConnectTokenReq {
@@ -2409,6 +2414,8 @@ impl Client {
                 two_factor_token: two_factor_token
                     .map(std::string::ToString::to_string),
                 two_factor_provider: two_factor_provider.map(|ty| ty as u32),
+                new_device_otp: new_device_otp
+                    .map(std::string::ToString::to_string),
             },
         };
 
@@ -4547,6 +4554,18 @@ fn classify_login_error(error_res: &ConnectErrorRes, code: u16) -> Error {
         "invalid_client" => {
             return Error::IncorrectApiKey;
         }
+        "device_error" => match error_desc {
+            Some("New device verification required") => {
+                return Error::NewDeviceVerificationRequired;
+            }
+            Some("Invalid New Device OTP") => {
+                return Error::IncorrectPassword {
+                    message: "Invalid new device verification code"
+                        .to_string(),
+                };
+            }
+            _ => {}
+        },
         ""
             // bitwarden_rs returns an empty error and error_description for
             // this case, for some reason
@@ -4796,5 +4815,32 @@ mod two_factor_tests {
             ]
         );
         assert!(webauthn.is_none());
+    }
+
+    #[test]
+    fn classify_device_verification() {
+        let classify = |body: &str| {
+            let error_res: ConnectErrorRes =
+                serde_json::from_str(body).unwrap();
+            classify_login_error(&error_res, 400)
+        };
+        assert!(matches!(
+            classify(
+                r#"{"error":"device_error","error_description":"New device verification required","ErrorModel":{"Message":"new device verification required","Object":"error"}}"#
+            ),
+            Error::NewDeviceVerificationRequired
+        ));
+        assert!(matches!(
+            classify(
+                r#"{"error":"device_error","error_description":"Invalid New Device OTP","ErrorModel":{"Message":"invalid new device otp","Object":"error"}}"#
+            ),
+            Error::IncorrectPassword { .. }
+        ));
+        assert!(matches!(
+            classify(
+                r#"{"error":"device_error","error_description":"No device information provided","ErrorModel":{"Message":"no device information provided","Object":"error"}}"#
+            ),
+            Error::RequestFailed { status: 400 }
+        ));
     }
 }
