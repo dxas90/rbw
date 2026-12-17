@@ -157,6 +157,90 @@ pub async fn getpin(
     Ok(crate::locked::Password::new(buf))
 }
 
+/// Ask for a yes/no confirmation via pinentry's `CONFIRM` command. Returns
+/// `Ok(true)` if confirmed, `Ok(false)` if the user cancelled, or an error
+/// for unexpected failures.
+pub async fn confirm(
+    pinentry: &str,
+    desc: &str,
+    environment: &crate::protocol::Environment,
+    grab: bool,
+    timeout: u64,
+) -> Result<bool> {
+    let mut opts = tokio::process::Command::new(pinentry);
+    opts.kill_on_drop(true)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    let mut args = vec!["--timeout".into(), timeout.to_string().into()];
+    if let Some(tty) = environment.tty() {
+        args.extend(["--ttyname".into(), tty.into()]);
+    }
+    let env_vars = environment.env_vars();
+    if let Some(display) =
+        env_vars.get(std::ffi::OsString::from("DISPLAY").as_os_str())
+    {
+        args.extend(["--display".into(), display.clone()]);
+    }
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"].iter().find_map(|name| {
+        env_vars
+            .get(std::ffi::OsString::from(name).as_os_str())
+            .filter(|value| !value.is_empty())
+    });
+    args.extend([
+        "--lc-ctype".into(),
+        locale.map_or_else(|| "C.UTF-8".into(), Clone::clone),
+    ]);
+    if !grab {
+        args.push("--no-global-grab".into());
+    }
+    opts.args(args);
+    for env_var in &*crate::protocol::ENVIRONMENT_VARIABLES_OS {
+        if let Some(val) = env_vars.get(env_var) {
+            opts.env(env_var, val);
+        } else {
+            opts.env_remove(env_var);
+        }
+    }
+    opts.envs(env_vars);
+
+    let mut child = opts.spawn().map_err(|source| Error::Spawn { source })?;
+    let mut stdin = child.stdin.take().unwrap();
+
+    let mut ncommands = 1;
+    stdin
+        .write_all(b"SETTITLE rbw\n")
+        .await
+        .map_err(|source| Error::WriteStdin { source })?;
+    ncommands += 1;
+    stdin
+        .write_all(format!("SETDESC {}\n", assuan_escape(desc)).as_bytes())
+        .await
+        .map_err(|source| Error::WriteStdin { source })?;
+    ncommands += 1;
+    stdin
+        .write_all(b"CONFIRM\n")
+        .await
+        .map_err(|source| Error::WriteStdin { source })?;
+    ncommands += 1;
+    drop(stdin);
+
+    let mut buf = [0u8; 64];
+    let mut stdout = child.stdout.take().unwrap();
+    let confirmed = match read_password(ncommands, &mut buf, &mut stdout).await
+    {
+        Ok(_) => true,
+        Err(Error::PinentryCancelled) => false,
+        Err(e) => return Err(e),
+    };
+
+    child
+        .wait()
+        .await
+        .map_err(|source| Error::PinentryWait { source })?;
+
+    Ok(confirmed)
+}
+
 // Resolves once the client connection is closed (EOF) or otherwise
 // unreadable. The client isn't expected to send anything while we prompt for
 // a pin, so any data it does send is ignored and we keep waiting.

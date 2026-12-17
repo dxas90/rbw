@@ -31,7 +31,8 @@ The main sections are:
 * `sshAgent`: which SSH keys the agent's ssh agent serves: `keys` (item
   names with `*`/`?` wildcards, or ids), `folders` (folder names) and
   `field` (a custom field that must be explicitly true). With none set, every
-  key is served. See [SSH agent](ssh-agent.md).
+  key is served. `confirmSign` (default false) asks for a pinentry
+  confirmation before signing each SSH signature request. See [SSH agent](ssh-agent.md).
 * `gpgCard`: `enable` offers the vault's GPG keys to GnuPG as virtual
   OpenPGP smartcards through pcscd's vpcd reader; `port` is the first port
   (default 35963), `cards` how many cards (default 2). Read when rbw-agent

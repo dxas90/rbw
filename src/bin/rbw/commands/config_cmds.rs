@@ -394,6 +394,11 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                 rbw::config::SSH_AGENT_PRESENT_FIELD
             );
         }
+        "sshAgent.confirmSign" => {
+            config.ssh_agent.confirm_sign = value
+                .parse()
+                .context("sshAgent.confirmSign must be true or false")?;
+        }
         "gpgCard.enable" => {
             config.gpg_card.enable = value
                 .parse()
@@ -588,6 +593,7 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         "sshAgent.keys" => config.ssh_agent.keys.clear(),
         "sshAgent.folders" => config.ssh_agent.folders.clear(),
         "sshAgent.field" => config.ssh_agent.field = None,
+        "sshAgent.confirmSign" => config.ssh_agent.confirm_sign = false,
         "gpgCard.enable" => config.gpg_card.enable = false,
         "gpgCard.port" => config.gpg_card.port = None,
         "gpgCard.cards" => config.gpg_card.cards = None,

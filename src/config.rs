@@ -474,6 +474,9 @@ pub struct SshAgentConfig {
     /// without config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// Ask for pinentry confirmation before signing an SSH signature request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_sign: bool,
 }
 
 impl SshAgentConfig {

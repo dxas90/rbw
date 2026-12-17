@@ -56,6 +56,11 @@ fn rsa_private_key(
 const SSH_AGENT_RSA_SHA2_256: u32 = 2;
 const SSH_AGENT_RSA_SHA2_512: u32 = 4;
 
+async fn config_confirm_sign() -> anyhow::Result<bool> {
+    let config = rbw::config::Config::load_async().await?;
+    Ok(config.ssh_agent.confirm_sign)
+}
+
 fn rsa_signature(
     rsa_key: rsa::PrivateKey,
     data: &[u8],
@@ -192,6 +197,33 @@ impl ssh_agent_lib::agent::Session for SshAgent {
             .await
             .map_err(|e| ssh_agent_lib::error::AgentError::Other(e.into()))?;
             audit_meta = Some(meta);
+
+            if config_confirm_sign().await.map_err(|_| {
+                ssh_agent_lib::error::AgentError::Other(
+                    "Unable to load configuration".into(),
+                )
+            })? {
+                let pinentry = crate::actions::config_pinentry()
+                    .await
+                    .map_err(|_| ssh_agent_lib::error::AgentError::Failure)?;
+                let timeout = crate::actions::config_pinentry_timeout()
+                    .await
+                    .map_err(|_| ssh_agent_lib::error::AgentError::Failure)?;
+                let confirmed = rbw::pinentry::confirm(
+                    &pinentry,
+                    "Allow SSH key use?",
+                    &self.state.lock().await.last_environment,
+                    true,
+                    timeout,
+                )
+                .await
+                .map_err(|_| ssh_agent_lib::error::AgentError::Failure)?;
+                if !confirmed {
+                    return Err(ssh_agent_lib::error::AgentError::Other(
+                        "User did not confirm".into(),
+                    ));
+                }
+            }
 
             match private_key.key_data() {
                 ssh_agent_lib::ssh_key::private::KeypairData::Ed25519(
