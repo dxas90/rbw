@@ -8,8 +8,9 @@ The main sections are:
 
 * `accounts` and `primaryAccount`: account connection settings use keys such
   as `ssoId`, `baseUrl`, `identityUrl`, `uiUrl`, `notificationsUrl`, and
-  `clientCertPath`. Per-account unlock settings live under `unlock`, and
-  account exclusions under `excludeFrom`, and the account's `color`.
+  `clientCertPath` (path to a PEM-encoded client certificate for mutual TLS
+  authentication with the Bitwarden server). Per-account unlock settings live
+  under `unlock`, and account exclusions under `excludeFrom`, and the account's `color`.
 * `agent`: `syncInterval` controls background synchronization and
   `lockTimeout` controls how long unlocked keys remain in memory.
 * `upgrade`: `autoRestart` replaces a running agent older than `rbw` with the
