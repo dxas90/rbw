@@ -382,8 +382,8 @@ where
 
         write_frame(&mut stream, br#"{"clientType":"cli"}"#).await?;
 
-        let mut rng = rand_8::rngs::OsRng;
-        let private_key = rsa::RsaPrivateKey::new(&mut rng, 2048)
+        let mut rng = rand::rngs::OsRng;
+        let private_key = rsa::PrivateKey::new(&mut rng, 2048)
             .context("failed to generate rsa key")?;
 
         let public_key_der = private_key
@@ -436,7 +436,7 @@ where
         let shared_secret = rbw::base64::decode(&shared_secret)
             .map_err(|e| anyhow::anyhow!("invalid shared secret: {e}"))?;
         let mut shared_secret = private_key
-            .decrypt(rsa::Oaep::new::<sha1::Sha1>(), &shared_secret)
+            .decrypt(rsa::Oaep::<sha1::Sha1>::new(), &shared_secret)
             .context("failed to decrypt shared secret")?;
         if shared_secret.len() != 64 {
             let len = shared_secret.len();
@@ -691,7 +691,7 @@ mod tests {
         assert_eq!(msg["message"]["userId"], "some-user");
         assert!(msg["message"]["timestamp"].is_u64());
         let app_id = msg["appId"].as_str().unwrap().to_string();
-        let client_pubkey = rsa::RsaPublicKey::from_public_key_der(
+        let client_pubkey = rsa::PublicKey::from_public_key_der(
             &rbw::base64::decode(
                 msg["message"]["publicKey"].as_str().unwrap(),
             )
@@ -700,9 +700,9 @@ mod tests {
         .unwrap();
 
         let secret: Vec<u8> = (100..164).collect(); // 64 bytes
-        let mut rng = rand_8::rngs::OsRng;
+        let mut rng = rand::rngs::OsRng;
         let encrypted_secret = client_pubkey
-            .encrypt(&mut rng, rsa::Oaep::new::<sha1::Sha1>(), &secret)
+            .encrypt(&mut rng, rsa::Oaep::<sha1::Sha1>::new(), &secret)
             .unwrap();
         super::write_frame(
             server,

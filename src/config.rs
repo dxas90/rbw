@@ -2734,6 +2734,7 @@ mod test {
             ],
             folders: vec!["SSH/active".to_string()],
             field: None,
+            confirm_sign: false,
         };
         assert!(!config.serves_all());
         assert!(config.key_selected("x", Some("GitHub")));
