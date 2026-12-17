@@ -1,4 +1,5 @@
 
+use crate::prelude::*;
 use sha2::Digest as _;
 use zeroize::Zeroize as _;
 
@@ -543,11 +544,12 @@ mod transport {
             if require_rk && !info.supports_rk {
                 continue;
             }
-            if let Some(rp_id) = rp_id
-                && !allow_credentials.is_empty()
-                && silent_probe_device(&key, rp_id, allow_credentials)
-            {
-                return Ok((key, info));
+            if let Some(rp_id) = rp_id {
+                if !allow_credentials.is_empty()
+                    && silent_probe_device(&key, rp_id, allow_credentials)
+                {
+                    return Ok((key, info));
+                }
             }
             candidates.push((key, info));
         }
@@ -574,10 +576,10 @@ mod transport {
                 return Ok(false);
             }
             for dev in &devs {
-                if let Ok((key, _)) = open_device(dev)
-                    && silent_probe_device(&key, &rp_id, &credential_ids)
-                {
-                    return Ok(true);
+                if let Ok((key, _)) = open_device(dev) {
+                    if silent_probe_device(&key, &rp_id, &credential_ids) {
+                        return Ok(true);
+                    }
                 }
             }
             Ok(false)
@@ -1083,17 +1085,18 @@ mod transport {
             let targeted_args = targeted.build();
             if let Ok(mut targeted_assertions) =
                 key.get_assertion_with_args(&targeted_args)
-                && let Some(first) = targeted_assertions.pop()
             {
-                prf_output = extract_hmac_secret(&first.extensions);
-                let orig_cred_id = chosen.credential_id.clone();
-                let orig_user = chosen.user.clone();
-                chosen = first;
-                if chosen.credential_id.is_empty() {
-                    chosen.credential_id = orig_cred_id;
-                }
-                if chosen.user.id.is_empty() {
-                    chosen.user = orig_user;
+                if let Some(first) = targeted_assertions.pop() {
+                    prf_output = extract_hmac_secret(&first.extensions);
+                    let orig_cred_id = chosen.credential_id.clone();
+                    let orig_user = chosen.user.clone();
+                    chosen = first;
+                    if chosen.credential_id.is_empty() {
+                        chosen.credential_id = orig_cred_id;
+                    }
+                    if chosen.user.id.is_empty() {
+                        chosen.user = orig_user;
+                    }
                 }
             }
         }

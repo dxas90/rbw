@@ -252,7 +252,7 @@ pub fn unwrap_master_keys(
     let wrapping_key = derive_wrapping_key(salt, hmac_secret)?;
     let cipherstring = crate::cipherstring::CipherString::new(wrapped_key)?;
     let raw =
-        cipherstring.decrypt_locked_symmetric_unpadded(&wrapping_key)?;
+        cipherstring.decrypt_locked_symmetric(&wrapping_key)?;
     crate::locked::Keys::from_bytes(raw.data()).ok_or_else(|| {
         Error::YubikeyStorage {
             message: format!(
@@ -267,12 +267,12 @@ pub fn decode_credential_ids(store: &YubikeyStore) -> Vec<Vec<u8>> {
     store
         .keys
         .iter()
-        .filter_map(|k| crate::base64::decode_url_safe(&k.credential_id).ok())
+        .filter_map(|k| crate::base64::decode_url_safe_no_pad(&k.credential_id).ok())
         .collect()
 }
 
 pub fn decode_salt(salt_b64: &str) -> Result<[u8; 32]> {
-    let bytes = crate::base64::decode_url_safe(salt_b64)
+    let bytes = crate::base64::decode_url_safe_no_pad(salt_b64)
         .map_err(|source| Error::InvalidBase64 { source })?;
     bytes.try_into().map_err(|_| Error::YubikeyStorage {
         message: "stored YubiKey salt has invalid length".to_string(),
@@ -349,7 +349,7 @@ pub fn unlock_entry(
     entry: &EnrolledKey,
     pin: Option<&str>,
 ) -> Result<crate::locked::Keys> {
-    let cred_id = crate::base64::decode_url_safe(&entry.credential_id)
+    let cred_id = crate::base64::decode_url_safe_no_pad(&entry.credential_id)
         .map_err(|source| Error::InvalidBase64 { source })?;
     let mut salt = decode_salt(&entry.salt)?;
     let res = crate::fido2::get_hmac_secret(
