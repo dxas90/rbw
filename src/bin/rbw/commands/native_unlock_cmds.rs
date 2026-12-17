@@ -667,8 +667,9 @@ pub fn yubikey_enroll(
     let db = load_db()?;
 
     let kdf = db.kdf.context("vault not synced: missing KDF")?;
-    let iterations =
-        db.iterations.context("vault not synced: missing KDF iterations")?;
+    let iterations = db
+        .iterations
+        .context("vault not synced: missing KDF iterations")?;
     let protected_key = db
         .protected_key
         .as_deref()
@@ -679,12 +680,8 @@ pub fn yubikey_enroll(
         .context("vault not synced: missing protected private key")?;
 
     // Prompt for the master password to derive the master keys locally.
-    let password_str = enroll_password(
-        &config,
-        &account,
-        &account_name,
-        "YubiKey unlock",
-    )?;
+    let password_str =
+        enroll_password(&config, &account, &account_name, "YubiKey unlock")?;
     let mut buf = rbw::locked::Vec::new();
     buf.extend(password_str.as_bytes().iter().copied());
     let password = rbw::locked::Password::new(buf);

@@ -25,7 +25,7 @@ mod platform {
     use objc2_local_authentication::{LAContext, LAError, LAPolicy};
     use zeroize::Zeroize as _;
 
-    use super::{AuthOutcome, keychain_account, keychain_service};
+    use super::{keychain_account, keychain_service, AuthOutcome};
 
     const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
     const ERR_SEC_INVALID_OWNER_EDIT: i32 = -25244;
@@ -350,10 +350,8 @@ fn test_macos_keychain_roundtrip() {
     // Delete and verify idempotency
     delete_key(&profile, server, email).unwrap();
     assert!(!has_key(&profile, server, email));
-    assert!(
-        platform::load_key(&profile, server, email)
-            .unwrap()
-            .is_none()
-    );
+    assert!(platform::load_key(&profile, server, email)
+        .unwrap()
+        .is_none());
     delete_key(&profile, server, email).unwrap();
 }

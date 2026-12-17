@@ -5179,7 +5179,10 @@ fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
                 return Ok(());
             }
             if !yes {
-                eprint!("Remove Touch ID key for {} ({})? [y/N] ", account.name, email);
+                eprint!(
+                    "Remove Touch ID key for {} ({})? [y/N] ",
+                    account.name, email
+                );
                 let mut line = String::new();
                 std::io::stdin().read_line(&mut line)?;
                 if !matches!(line.trim(), "y" | "Y" | "yes" | "Yes") {
@@ -5225,14 +5228,18 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
                     println!("No YubiKey keys enrolled.")
                 }
                 Some(store) => {
-                    println!("Enrolled YubiKeys for {} ({}):", account.name, email);
+                    println!(
+                        "Enrolled YubiKeys for {} ({}):",
+                        account.name, email
+                    );
                     for (i, key) in store.keys.iter().enumerate() {
                         println!(
                             "  {}. {} (uv: {}, id: {})",
                             i + 1,
                             key.label,
                             key.uv,
-                            &key.credential_id[..8.min(key.credential_id.len())],
+                            &key.credential_id
+                                [..8.min(key.credential_id.len())],
                         );
                     }
                 }
@@ -5245,14 +5252,18 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
                 return Ok(());
             }
             if !yes {
-                eprint!("Remove YubiKey '{}' for {}? [y/N] ", selector, email);
+                eprint!(
+                    "Remove YubiKey '{}' for {}? [y/N] ",
+                    selector, email
+                );
                 let mut line = String::new();
                 std::io::stdin().read_line(&mut line)?;
                 if !matches!(line.trim(), "y" | "Y" | "yes" | "Yes") {
                     return Ok(());
                 }
             }
-            let removed = rbw::yubikey::remove_key(&server, email, &selector)?;
+            let removed =
+                rbw::yubikey::remove_key(&server, email, &selector)?;
             if removed {
                 println!("YubiKey key removed.");
             } else {
