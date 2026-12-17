@@ -1429,7 +1429,7 @@ fn api_client() -> Result<(crate::api::Client, crate::config::Account)> {
         &account.identity_url()?,
         &account.ui_url()?,
         account.client_cert_path.as_deref(),
-        config.extra_headers.clone(),
+        config.extra_headers,
     );
     Ok((client, account))
 }
@@ -1443,7 +1443,7 @@ async fn api_client_async(
         &account.identity_url()?,
         &account.ui_url()?,
         account.client_cert_path.as_deref(),
-        config.extra_headers.clone(),
+        config.extra_headers,
     );
     Ok((client, account))
 }

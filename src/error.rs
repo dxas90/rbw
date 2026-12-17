@@ -43,7 +43,7 @@ pub enum Error {
 
     #[error("invalid http header value for header {header_name:?}")]
     InvalidHttpHeaderValue {
-        /// header_name is the name, not the value, since the value may contain
+        /// `header_name` is the name, not the value, since the value may contain
         /// secrets.
         header_name: String,
     },
