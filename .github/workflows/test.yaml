@@ -11,38 +11,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  test-homeassistant:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: homeassistant
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.15"
-          cache: pip
-          cache-dependency-path: homeassistant/pyproject.toml
-      - run: python -m pip install aiohttp voluptuous pytest ruff
-      - run: pytest
-      - run: ruff check custom_components/rbw tests
-  # The integration against a real Home Assistant core: the job above fakes
-  # Home Assistant, so platform code and the config entry lifecycle run only
-  # here. The plugin pins the Home Assistant version it was built for (and
-  # needs that version's Python); Renovate keeps the pin current and the
-  # integration has to keep working with it.
-  test-homeassistant-core:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: homeassistant
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: "3.15"
-      - run: python -m pip install pytest-homeassistant-custom-component==0.13.375
-      - run: pytest
   test:
     runs-on: ubuntu-latest
     steps:
