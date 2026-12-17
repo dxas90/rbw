@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use std::io::{BufRead, Read, Write};
 
 use anyhow::Context as _;

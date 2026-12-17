@@ -3725,31 +3725,31 @@ enum TouchidCmd {
 
 #[derive(Debug, clap::Subcommand)]
 enum YubikeyCmd {
-    /// Enroll a connected YubiKey for vault unlock via HMAC-secret. The
-    /// master keys are wrapped with a key derived from the YubiKey's
+    /// Enroll a connected `YubiKey` for vault unlock via HMAC-secret. The
+    /// master keys are wrapped with a key derived from the `YubiKey`'s
     /// HMAC-secret extension and stored locally. After enrolling, `rbw
-    /// unlock` will offer the YubiKey before asking for the master password.
+    /// unlock` will offer the `YubiKey` before asking for the master password.
     ///
-    /// You must enable YubiKey unlock in your account's config
+    /// You must enable `YubiKey` unlock in your account's config
     /// (`unlock.yubikey: true`) for the stored key to be used automatically.
     Enroll {
-        /// Label for this YubiKey (default: device AAGUID).
+        /// Label for this `YubiKey` (default: device AAGUID).
         #[arg(long)]
         label: Option<String>,
-        /// Require user-verification (PIN or biometric) from the YubiKey.
+        /// Require user-verification (PIN or biometric) from the `YubiKey`.
         #[arg(long)]
         uv: bool,
     },
-    /// List enrolled YubiKeys for the current account.
+    /// List enrolled `YubiKey`s for the current account.
     List,
-    /// Remove a specific enrolled YubiKey by label or credential ID.
+    /// Remove a specific enrolled `YubiKey` by label or credential ID.
     Remove {
         #[arg(help = "Label or credential ID of the key to remove")]
         selector: String,
         #[arg(short, long, help = "Do not ask for confirmation")]
         yes: bool,
     },
-    /// Remove all enrolled YubiKeys and clear the YubiKey unlock store.
+    /// Remove all enrolled `YubiKey`s and clear the `YubiKey` unlock store.
     Clear {
         #[arg(short, long, help = "Do not ask for confirmation")]
         yes: bool,
