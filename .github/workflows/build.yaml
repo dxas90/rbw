@@ -70,39 +70,43 @@ jobs:
       - run: TARGET_CC=clang-18 TARGET_AR=llvm-ar-18 cargo build --all-targets --no-default-features --features clipboard --target x86_64-unknown-linux-musl
   build-linux-arm64:
     if: github.event_name != 'push' || github.ref_type != 'tag'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
+          targets: aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --workspace --bins --all-features
+      - run: cargo install cross --locked
+      - run: cross build --workspace --bins --no-default-features --features clipboard --target aarch64-unknown-linux-gnu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rbw-aarch64-unknown-linux-gnu-debug
           path: |
-            target/debug/rbw
-            target/debug/rbw-agent
-            target/debug/rbw-browser
+            target/aarch64-unknown-linux-gnu/debug/rbw
+            target/aarch64-unknown-linux-gnu/debug/rbw-agent
+            target/aarch64-unknown-linux-gnu/debug/rbw-browser
           if-no-files-found: error
   build-darwin-arm64:
     if: github.event_name != 'push' || github.ref_type != 'tag'
-    runs-on: macos-26
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --workspace --bins
+      - run: pip install ziglang
+      - run: cargo install cargo-zigbuild --locked
+      - run: cargo zigbuild --workspace --bins --no-default-features --features clipboard --target aarch64-apple-darwin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rbw-aarch64-apple-darwin-debug
           path: |
-            target/debug/rbw
-            target/debug/rbw-agent
+            target/aarch64-apple-darwin/debug/rbw
+            target/aarch64-apple-darwin/debug/rbw-agent
           if-no-files-found: error
   # Images are published on pushes and manual runs, never on pull requests.
   docker:
