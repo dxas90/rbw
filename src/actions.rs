@@ -19,6 +19,7 @@ pub async fn login(
     password: crate::locked::Password,
     two_factor_token: Option<&str>,
     two_factor_provider: Option<crate::api::TwoFactorProviderType>,
+    new_device_otp: Option<&str>,
 ) -> Result<(
     String,
     String,
@@ -54,6 +55,7 @@ pub async fn login(
             &identity.master_password_hash,
             two_factor_token,
             two_factor_provider,
+            new_device_otp,
         )
         .await?;
 
@@ -128,6 +130,25 @@ pub fn unlock<S: std::hash::BuildHasher>(
     let org_keys = decrypt_org_keys(&private_key, protected_org_keys)?;
 
     Ok((key, org_keys, private_key))
+}
+
+/// Unlock using pre-derived master keys without requiring the master password.
+pub fn unlock_with_keys<S: std::hash::BuildHasher>(
+    master_keys: crate::locked::Keys,
+    protected_private_key: &str,
+    protected_org_keys: &std::collections::HashMap<String, String, S>,
+) -> Result<(
+    crate::locked::Keys,
+    std::collections::HashMap<String, crate::locked::Keys>,
+    crate::locked::PrivateKey,
+)> {
+    let protected_private_key =
+        crate::cipherstring::CipherString::new(protected_private_key)?;
+    let private_key = crate::locked::PrivateKey::new(
+        protected_private_key.decrypt_locked_symmetric(&master_keys)?,
+    );
+    let org_keys = decrypt_org_keys(&private_key, protected_org_keys)?;
+    Ok((master_keys, org_keys, private_key))
 }
 
 // Decrypts every org key in `protected_org_keys` using `private_key` (the

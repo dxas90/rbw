@@ -191,7 +191,9 @@ async fn login_with_resolved_password(
     email: String,
     account: &rbw::config::Account,
 ) -> anyhow::Result<()> {
-    match rbw::actions::login(&email, password.clone(), None, None).await {
+    match rbw::actions::login(&email, password.clone(), None, None, None)
+        .await
+    {
         Ok((
             access_token,
             refresh_token,
@@ -251,6 +253,7 @@ async fn login_with_resolved_password(
                 password.clone(),
                 Some(totp),
                 Some(rbw::api::TwoFactorProviderType::Authenticator),
+                None,
             )
             .await
             .context(
@@ -277,6 +280,12 @@ async fn login_with_resolved_password(
             Err(rbw::error::Error::IncorrectPassword { message }).context(
                 "credential_source-resolved password was rejected by the \
                 server",
+            )
+        }
+        Err(rbw::error::Error::NewDeviceVerificationRequired) => {
+            anyhow::bail!(
+                "new device verification required; run `rbw login` \
+                interactively to complete device verification"
             )
         }
         Err(e) => Err(e).context("failed to log in to bitwarden instance"),
@@ -343,7 +352,8 @@ async fn login_interactively(
             )
             .await?
         };
-        match rbw::actions::login(&email, password.clone(), None, None).await
+        match rbw::actions::login(&email, password.clone(), None, None, None)
+            .await
         {
             Ok((
                 access_token,
@@ -426,6 +436,7 @@ async fn login_interactively(
                                     password.clone(),
                                     Some(&token),
                                     Some(provider),
+                                    None,
                                 )
                                 .await
                                 .context(
@@ -473,6 +484,40 @@ async fn login_interactively(
                 return Err(anyhow::anyhow!(
                     "unsupported two factor methods: {providers:?}"
                 ));
+            }
+            Err(rbw::error::Error::NewDeviceVerificationRequired) => {
+                let (
+                    access_token,
+                    refresh_token,
+                    kdf,
+                    iterations,
+                    memory,
+                    parallelism,
+                    protected_key,
+                ) = new_device_verification(
+                    sock,
+                    environment,
+                    &email,
+                    password.clone(),
+                    client_ui,
+                )
+                .await?;
+                login_success(
+                    state.clone(),
+                    access_token,
+                    refresh_token,
+                    kdf,
+                    iterations,
+                    memory,
+                    parallelism,
+                    protected_key,
+                    password,
+                    db,
+                    email,
+                    account,
+                )
+                .await?;
+                break 'attempts;
             }
             Err(rbw::error::Error::IncorrectPassword { message }) => {
                 if i == 3 {
@@ -584,6 +629,7 @@ async fn two_factor(
             password.clone(),
             Some(code),
             Some(provider),
+            None,
         )
         .await
         {
@@ -618,6 +664,71 @@ async fn two_factor(
             // can get this if the user passes an empty string
             Err(rbw::error::Error::TwoFactorRequired { .. }) => {
                 let message = "TOTP code is not a number".to_string();
+                if i == 3 {
+                    return Err(rbw::error::Error::IncorrectPassword {
+                        message,
+                    })
+                    .context("failed to log in to bitwarden instance");
+                }
+                err_msg = Some(message);
+            }
+            Err(e) => {
+                return Err(e)
+                    .context("failed to log in to bitwarden instance")
+            }
+        }
+    }
+
+    unreachable!()
+}
+
+async fn new_device_verification(
+    sock: &mut crate::sock::Sock,
+    environment: &rbw::protocol::Environment,
+    email: &str,
+    password: rbw::locked::Password,
+    client_ui: bool,
+) -> anyhow::Result<(
+    String,
+    String,
+    rbw::api::KdfType,
+    u32,
+    Option<u32>,
+    Option<u32>,
+    String,
+)> {
+    let mut err_msg = None;
+    for i in 1_u8..=3 {
+        let err = if i > 1 {
+            Some(format!("{} (attempt {}/3)", err_msg.unwrap(), i))
+        } else {
+            None
+        };
+        let code = login_prompt(
+            sock,
+            client_ui,
+            rbw::protocol::LoginPromptKind::Other,
+            "New Device Verification Code",
+            "Bitwarden requires verification for logins from new devices. \
+            Enter the code sent to your email.",
+            err.as_deref(),
+            environment,
+            false,
+        )
+        .await?;
+        let code = std::str::from_utf8(code.password())
+            .context("code was not valid utf8")?;
+        match rbw::actions::login(
+            email,
+            password.clone(),
+            None,
+            None,
+            Some(code),
+        )
+        .await
+        {
+            Ok(res) => return Ok(res),
+            Err(rbw::error::Error::IncorrectPassword { message }) => {
                 if i == 3 {
                     return Err(rbw::error::Error::IncorrectPassword {
                         message,
@@ -762,6 +873,93 @@ async fn unlock_state(
         let description =
             format!("Unlock account '{}' ({email})", account.name);
 
+        // Try Touch ID before prompting for the master password.
+        let server = account.server_name().unwrap_or_default();
+        let profile = rbw::dirs::profile();
+        match rbw::touchid::unlock(&profile, &server, &email, &description) {
+            rbw::touchid::AuthOutcome::Authenticated(keys) => {
+                match rbw::actions::unlock_with_keys(
+                    keys,
+                    &protected_private_key,
+                    &db.protected_org_keys,
+                ) {
+                    Ok((keys, org_keys, rsa_private_key)) => {
+                        return unlock_success(
+                            state,
+                            keys,
+                            org_keys,
+                            rsa_private_key,
+                            account,
+                        )
+                        .await
+                    }
+                    Err(e) => {
+                        log::warn!("touch id key decryption failed: {e}; falling back to master password");
+                    }
+                }
+            }
+            rbw::touchid::AuthOutcome::Cancelled => {
+                return Err(anyhow::anyhow!(
+                    rbw::error::Error::TouchIdCancelled
+                ));
+            }
+            rbw::touchid::AuthOutcome::Fallback => {}
+        }
+
+        // Try YubiKey HMAC-secret unlock before prompting for the master
+        // password.
+        if account.unlock.yubikey {
+            match rbw::yubikey::load_store(&server, &email) {
+                Ok(Some(store)) if !store.keys.is_empty() => {
+                    'yk: for entry in &store.keys {
+                        match rbw::yubikey::unlock_entry(
+                            &store.rp_id,
+                            entry,
+                            None,
+                        ) {
+                            Ok(master_keys) => {
+                                match rbw::actions::unlock_with_keys(
+                                    master_keys,
+                                    &protected_private_key,
+                                    &db.protected_org_keys,
+                                ) {
+                                    Ok((keys, org_keys, rsa_private_key)) => {
+                                        return unlock_success(
+                                            state,
+                                            keys,
+                                            org_keys,
+                                            rsa_private_key,
+                                            account,
+                                        )
+                                        .await
+                                    }
+                                    Err(e) => {
+                                        log::warn!("yubikey key decryption failed: {e}; falling back to master password");
+                                    }
+                                }
+                                break 'yk;
+                            }
+                            Err(rbw::error::Error::Fido2NoDevice) => {
+                                break 'yk;
+                            }
+                            Err(rbw::error::Error::Fido2Cancelled) => {
+                                return Err(anyhow::anyhow!(
+                                    rbw::error::Error::Fido2Cancelled
+                                ));
+                            }
+                            Err(e) => {
+                                log::warn!("yubikey unlock failed: {e}; trying next key");
+                            }
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    log::warn!("failed to load yubikey store: {e}; falling back to master password");
+                }
+            }
+        }
+
         if let Some(password) = password {
             // Password was passed through stdin
             match rbw::actions::unlock(
@@ -776,6 +974,13 @@ async fn unlock_state(
                 &db.protected_org_keys,
             ) {
                 Ok((keys, org_keys, rsa_private_key)) => {
+                    if account.unlock.touchid {
+                        if let Err(e) = rbw::touchid::store_key(
+                            &profile, &server, &email, &keys,
+                        ) {
+                            log::warn!("failed to store touch id key: {e}");
+                        }
+                    }
                     return unlock_success(
                         state,
                         keys,
@@ -783,7 +988,7 @@ async fn unlock_state(
                         rsa_private_key,
                         account,
                     )
-                    .await
+                    .await;
                 }
                 Err(e) => return Err(e).context("failed to unlock database"),
             }
@@ -841,6 +1046,13 @@ async fn unlock_state(
                 &db.protected_org_keys,
             ) {
                 Ok((keys, org_keys, rsa_private_key)) => {
+                    if account.unlock.touchid {
+                        if let Err(e) = rbw::touchid::store_key(
+                            &profile, &server, &email, &keys,
+                        ) {
+                            log::warn!("failed to store touch id key: {e}");
+                        }
+                    }
                     unlock_success(
                         state,
                         keys,

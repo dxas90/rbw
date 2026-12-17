@@ -189,6 +189,9 @@ pub enum Error {
         file: std::path::PathBuf,
     },
 
+    #[error("new device verification required")]
+    NewDeviceVerificationRequired,
+
     #[error("invalid padding")]
     Padding,
 
@@ -299,6 +302,39 @@ pub enum Error {
 
     #[error("cipherstring type {ty} too old\n\nPlease rotate your account encryption key (https://bitwarden.com/help/article/account-encryption-key/) and try again.")]
     TooOldCipherStringType { ty: String },
+
+    #[error("touch id cancelled")]
+    TouchIdCancelled,
+
+    #[error("keychain error: {message}")]
+    Keychain { message: String },
+
+    #[error("fido2 error: {message}")]
+    Fido2 { message: String },
+
+    #[error("no fido2 device found")]
+    Fido2NoDevice,
+
+    #[error("fido2 unsupported: {message}")]
+    Fido2Unsupported { message: String },
+
+    #[error("fido2 pin required")]
+    Fido2PinRequired,
+
+    #[error("fido2 pin invalid (retries: {retries:?})")]
+    Fido2PinInvalid { retries: Option<i32> },
+
+    #[error("fido2 pin blocked")]
+    Fido2PinBlocked,
+
+    #[error("fido2 cancelled")]
+    Fido2Cancelled,
+
+    #[error("passkey login unsupported by server (status {status})")]
+    PasskeyLoginUnsupported { status: u16 },
+
+    #[error("yubikey storage error: {message}")]
+    YubikeyStorage { message: String },
 
     #[error("two factor required")]
     TwoFactorRequired {

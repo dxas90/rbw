@@ -216,6 +216,15 @@ pub fn unsaved_edit_dir() -> std::path::PathBuf {
     data_dir().join("unsaved-edits")
 }
 
+pub fn yubikey_file(server: &str, email: &str) -> std::path::PathBuf {
+    let server =
+        percent_encoding::percent_encode(server.as_bytes(), INVALID_PATH)
+            .to_string();
+    data_dir()
+        .join("yubikey")
+        .join(format!("{server}:{email}.yubikey.json"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::config_file_in;

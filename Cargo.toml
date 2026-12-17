@@ -116,7 +116,15 @@ zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
 arboard = { version = "3.6.1", default-features = false, features = [
     "wayland-data-control",
 ], optional = true }
+ctap-hid-fido2 = { version = "3.6.1", optional = true }
 dotenvy = "0.15.7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSArray", "NSError"] }
+objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LAContext", "LAPublicDefines", "LAError"] }
+security-framework = "3.7.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-trait = { version = "0.1", optional = true }
@@ -137,6 +145,7 @@ zbus = { version = "6.0.0", default-features = false, features = ["tokio", "prox
 [features]
 default = ["clipboard", "hybrid-passkey"]
 fido2 = ["dep:authenticator"]
+yubikey-unlock = ["dep:ctap-hid-fido2"]
 clipboard = ["arboard"]
 gtk-ui = ["dep:gtk4"]
 hybrid-passkey = ["dep:async-trait", "dep:bluer", "dep:image", "dep:libdbus-sys", "dep:linuxvideo", "dep:rxing", "dep:webauthn-authenticator-rs", "dep:webauthn-rs-proto"]

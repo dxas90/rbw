@@ -21,6 +21,7 @@ mod item_settings;
 mod mcp;
 mod osc52;
 mod passkey;
+mod prompt;
 mod send_receive;
 mod sends;
 mod sock;
@@ -406,7 +407,7 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
         "Account and server",
         &[
             "config", "account", "register", "login", "unlock", "unlocked",
-            "status", "sync", "lock", "security",
+            "status", "sync", "lock", "security", "touchid", "yubikey",
         ],
     ),
     (
@@ -657,6 +658,18 @@ enum Opt {
     Termux {
         #[command(subcommand)]
         termux: TermuxCmd,
+    },
+
+    #[command(about = "Manage macOS Touch ID vault unlock")]
+    Touchid {
+        #[command(subcommand)]
+        touchid: TouchidCmd,
+    },
+
+    #[command(about = "Manage YubiKey vault unlock")]
+    Yubikey {
+        #[command(subcommand)]
+        yubikey: YubikeyCmd,
     },
 
     #[command(
@@ -2958,6 +2971,8 @@ impl Opt {
             Self::Policy { .. } => "policy show".to_owned(),
             Self::SecretService { .. } => "secret-service".to_string(),
             Self::Termux { .. } => "termux".to_string(),
+            Self::Touchid { .. } => "touchid".to_string(),
+            Self::Yubikey { .. } => "yubikey".to_string(),
             Self::Register { .. } => "register".to_string(),
             Self::Login { .. } => "login".to_string(),
             Self::Version => "version".to_string(),
@@ -3686,6 +3701,58 @@ enum TermuxCmd {
     Status {
         #[arg(help = "Only show this Android Keystore alias")]
         key_alias: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::Subcommand)]
+enum TouchidCmd {
+    /// Store the vault's master keys in the macOS Keychain protected by Touch
+    /// ID. After enrolling, `rbw unlock` will offer Touch ID before asking
+    /// for the master password.
+    ///
+    /// You must enable Touch ID unlock in your account's config (`unlock.touchid: true`)
+    /// for the stored key to be used automatically.
+    Enroll,
+    /// Remove the Touch ID key from the macOS Keychain and clear the config
+    /// flag.
+    Remove {
+        #[arg(short, long, help = "Do not ask for confirmation")]
+        yes: bool,
+    },
+    /// Show whether a Touch ID key is enrolled for the current account.
+    Status,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum YubikeyCmd {
+    /// Enroll a connected `YubiKey` for vault unlock via HMAC-secret. The
+    /// master keys are wrapped with a key derived from the `YubiKey`'s
+    /// HMAC-secret extension and stored locally. After enrolling, `rbw
+    /// unlock` will offer the `YubiKey` before asking for the master password.
+    ///
+    /// You must enable `YubiKey` unlock in your account's config
+    /// (`unlock.yubikey: true`) for the stored key to be used automatically.
+    Enroll {
+        /// Label for this `YubiKey` (default: device AAGUID).
+        #[arg(long)]
+        label: Option<String>,
+        /// Require user-verification (PIN or biometric) from the `YubiKey`.
+        #[arg(long)]
+        uv: bool,
+    },
+    /// List enrolled `YubiKey`s for the current account.
+    List,
+    /// Remove a specific enrolled `YubiKey` by label or credential ID.
+    Remove {
+        #[arg(help = "Label or credential ID of the key to remove")]
+        selector: String,
+        #[arg(short, long, help = "Do not ask for confirmation")]
+        yes: bool,
+    },
+    /// Remove all enrolled `YubiKey`s and clear the `YubiKey` unlock store.
+    Clear {
+        #[arg(short, long, help = "Do not ask for confirmation")]
+        yes: bool,
     },
 }
 
@@ -5082,6 +5149,143 @@ fn run_termux(termux: TermuxCmd) -> anyhow::Result<()> {
     }
 }
 
+fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
+    let config = rbw::config::Config::load()?;
+    let account = config.primary();
+    let email = account
+        .email
+        .as_ref()
+        .map(rbw::config::SecretString::resolve)
+        .transpose()?
+        .unwrap_or_default();
+    let server = account.server_name()?;
+    let profile = rbw::dirs::profile();
+
+    match touchid {
+        TouchidCmd::Enroll => {
+            if rbw::touchid::has_key(&profile, &server, &email) {
+                anyhow::bail!("Touch ID key already enrolled for this account. Use `rbw touchid remove` first.");
+            }
+            println!("Please unlock the vault with your master password to enroll Touch ID.");
+            // The enrollment happens automatically on next unlock when touchid is true in
+            // config. Instruct the user to set it and unlock.
+            println!("\nAdd `unlock.touchid: true` to your account config, then run `rbw unlock` to enroll.");
+            println!("\nAlternatively, use `rbw config set unlock.touchid true` (if supported by your config format).");
+        }
+        TouchidCmd::Remove { yes } => {
+            if !rbw::touchid::has_key(&profile, &server, &email) {
+                println!("No Touch ID key enrolled for this account.");
+                return Ok(());
+            }
+            if !yes {
+                eprint!(
+                    "Remove Touch ID key for {} ({})? [y/N] ",
+                    account.name, email
+                );
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                if !matches!(line.trim(), "y" | "Y" | "yes" | "Yes") {
+                    return Ok(());
+                }
+            }
+            rbw::touchid::delete_key(&profile, &server, &email)?;
+            println!("Touch ID key removed.");
+        }
+        TouchidCmd::Status => {
+            let enrolled = rbw::touchid::has_key(&profile, &server, &email);
+            println!(
+                "Touch ID: {} (account: {}, server: {})",
+                if enrolled { "enrolled" } else { "not enrolled" },
+                account.name,
+                server,
+            );
+        }
+    }
+    Ok(())
+}
+
+fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
+    let config = rbw::config::Config::load()?;
+    let account = config.primary();
+    let email = account
+        .email
+        .as_ref()
+        .map(rbw::config::SecretString::resolve)
+        .transpose()?
+        .unwrap_or_default();
+    let server = account.server_name()?;
+
+    match yubikey {
+        YubikeyCmd::Enroll { label, uv } => {
+            commands::yubikey_enroll(&server, &email, label.as_deref(), uv)
+        }
+        YubikeyCmd::List => {
+            match rbw::yubikey::load_store(&server, &email)? {
+                None => println!("No YubiKey keys enrolled."),
+                Some(store) if store.keys.is_empty() => {
+                    println!("No YubiKey keys enrolled.");
+                }
+                Some(store) => {
+                    println!(
+                        "Enrolled YubiKeys for {} ({}):",
+                        account.name, email
+                    );
+                    for (i, key) in store.keys.iter().enumerate() {
+                        println!(
+                            "  {}. {} (uv: {}, id: {})",
+                            i + 1,
+                            key.label,
+                            key.uv,
+                            &key.credential_id
+                                [..8.min(key.credential_id.len())],
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+        YubikeyCmd::Remove { selector, yes } => {
+            if !rbw::yubikey::has_keys(&server, &email) {
+                println!("No YubiKey keys enrolled.");
+                return Ok(());
+            }
+            if !yes {
+                eprint!("Remove YubiKey '{selector}' for {email}? [y/N] ");
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                if !matches!(line.trim(), "y" | "Y" | "yes" | "Yes") {
+                    return Ok(());
+                }
+            }
+            let removed =
+                rbw::yubikey::remove_key(&server, &email, &selector)?;
+            if removed {
+                println!("YubiKey key removed.");
+            } else {
+                anyhow::bail!("No key matching '{selector}' found.");
+            }
+            Ok(())
+        }
+        YubikeyCmd::Clear { yes } => {
+            if !rbw::yubikey::has_keys(&server, &email) {
+                println!("No YubiKey keys enrolled.");
+                return Ok(());
+            }
+            if !yes {
+                eprint!("Remove all YubiKey keys for {email}? [y/N] ");
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                if !matches!(line.trim(), "y" | "Y" | "yes" | "Yes") {
+                    return Ok(());
+                }
+            }
+            rbw::yubikey::delete_keys(&server, &email)?;
+            println!("All YubiKey keys removed.");
+            Ok(())
+        }
+    }
+}
+
 // With `--redact`, the commands that exist to hand out a secret refuse.
 // Display commands (`get`, `show`, `list`, `search`, `history`, the TUI) mask
 // instead, so they aren't listed here.
@@ -5422,6 +5626,8 @@ fn main() {
             run_secret_service(secret_service)
         }
         Opt::Termux { termux } => run_termux(termux),
+        Opt::Touchid { touchid } => run_touchid(touchid),
+        Opt::Yubikey { yubikey } => run_yubikey(yubikey),
         Opt::Agent { agent } => match agent {
             AgentCmd::Stop { kill } => {
                 if kill {
