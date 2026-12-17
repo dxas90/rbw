@@ -5163,7 +5163,7 @@ fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
 
     match touchid {
         TouchidCmd::Enroll => {
-            if rbw::touchid::has_key(&profile, &server, email) {
+            if rbw::touchid::has_key(&profile, &server, &email) {
                 anyhow::bail!("Touch ID key already enrolled for this account. Use `rbw touchid remove` first.");
             }
             println!("Please unlock the vault with your master password to enroll Touch ID.");
@@ -5174,7 +5174,7 @@ fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
             Ok(())
         }
         TouchidCmd::Remove { yes } => {
-            if !rbw::touchid::has_key(&profile, &server, email) {
+            if !rbw::touchid::has_key(&profile, &server, &email) {
                 println!("No Touch ID key enrolled for this account.");
                 return Ok(());
             }
@@ -5189,12 +5189,12 @@ fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
                     return Ok(());
                 }
             }
-            rbw::touchid::delete_key(&profile, &server, email)?;
+            rbw::touchid::delete_key(&profile, &server, &email)?;
             println!("Touch ID key removed.");
             Ok(())
         }
         TouchidCmd::Status => {
-            let enrolled = rbw::touchid::has_key(&profile, &server, email);
+            let enrolled = rbw::touchid::has_key(&profile, &server, &email);
             println!(
                 "Touch ID: {} (account: {}, server: {})",
                 if enrolled { "enrolled" } else { "not enrolled" },
@@ -5219,10 +5219,10 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
 
     match yubikey {
         YubikeyCmd::Enroll { label, uv } => {
-            commands::yubikey_enroll(&server, email, label.as_deref(), uv)
+            commands::yubikey_enroll(&server, &email, label.as_deref(), uv)
         }
         YubikeyCmd::List => {
-            match rbw::yubikey::load_store(&server, email)? {
+            match rbw::yubikey::load_store(&server, &email)? {
                 None => println!("No YubiKey keys enrolled."),
                 Some(store) if store.keys.is_empty() => {
                     println!("No YubiKey keys enrolled.")
@@ -5247,7 +5247,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
             Ok(())
         }
         YubikeyCmd::Remove { selector, yes } => {
-            if !rbw::yubikey::has_keys(&server, email) {
+            if !rbw::yubikey::has_keys(&server, &email) {
                 println!("No YubiKey keys enrolled.");
                 return Ok(());
             }
@@ -5263,7 +5263,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
                 }
             }
             let removed =
-                rbw::yubikey::remove_key(&server, email, &selector)?;
+                rbw::yubikey::remove_key(&server, &email, &selector)?;
             if removed {
                 println!("YubiKey key removed.");
             } else {
@@ -5272,7 +5272,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
             Ok(())
         }
         YubikeyCmd::Clear { yes } => {
-            if !rbw::yubikey::has_keys(&server, email) {
+            if !rbw::yubikey::has_keys(&server, &email) {
                 println!("No YubiKey keys enrolled.");
                 return Ok(());
             }
@@ -5284,7 +5284,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
                     return Ok(());
                 }
             }
-            rbw::yubikey::delete_keys(&server, email)?;
+            rbw::yubikey::delete_keys(&server, &email)?;
             println!("All YubiKey keys removed.");
             Ok(())
         }
