@@ -1344,6 +1344,11 @@ pub struct Config {
     // backcompat, no longer generated in new configs
     #[serde(skip_serializing)]
     pub device_id: Option<String>,
+    // Additional HTTP headers to include with every API request.  Useful for
+    // servers behind a reverse proxy that requires header-based auth (e.g.
+    // Cloudflare).  Format: [["Header-Name", "value"], ...]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_headers: Vec<(String, String)>,
 }
 
 /// How long a copied secret stays on the system clipboard unless

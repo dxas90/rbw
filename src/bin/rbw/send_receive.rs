@@ -182,7 +182,7 @@ pub fn receive(options: &Options<'_>) -> anyhow::Result<()> {
         || target.api_base.clone(),
         |url| url.trim_end_matches('/').to_string(),
     );
-    let client = rbw::api::Client::new(&api_base, &api_base, &api_base, None);
+    let client = rbw::api::Client::new(&api_base, &api_base, &api_base, None, vec![]);
     let password = options
         .password
         .filter(|p| !p.is_empty())

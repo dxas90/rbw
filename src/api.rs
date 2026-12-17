@@ -505,7 +505,7 @@ mod tests {
                 assert_eq!(body["lastKnownRevisionDate"], "revision");
                 assert_eq!(body["Key"], "item-key");
             });
-            let client = Client::new(&url, &url, &url, None);
+            let client = Client::new(&url, &url, &url, None, vec![]);
             let result = client.edit(
                 "dummy",
                 "id",
@@ -2179,6 +2179,7 @@ pub struct Client {
     identity_url: String,
     ui_url: String,
     client_cert_path: Option<std::path::PathBuf>,
+    extra_headers: Vec<(String, String)>,
 }
 
 impl Client {
@@ -2187,6 +2188,7 @@ impl Client {
         identity_url: &str,
         ui_url: &str,
         client_cert_path: Option<&std::path::Path>,
+        extra_headers: Vec<(String, String)>,
     ) -> Self {
         Self {
             base_url: base_url.to_string(),
@@ -2194,6 +2196,7 @@ impl Client {
             ui_url: ui_url.to_string(),
             client_cert_path: client_cert_path
                 .map(std::path::Path::to_path_buf),
+            extra_headers,
         }
     }
 
@@ -2222,9 +2225,24 @@ impl Client {
     }
 
     async fn reqwest_client(&self) -> Result<reqwest::Client> {
+        let mut default_headers = Self::default_headers();
+        for (key, val) in &self.extra_headers {
+            default_headers.insert(
+                axum::http::HeaderName::try_from(key).map_err(|_| {
+                    Error::InvalidHttpHeaderName {
+                        header_name: key.clone(),
+                    }
+                })?,
+                axum::http::HeaderValue::try_from(val).map_err(|_| {
+                    Error::InvalidHttpHeaderValue {
+                        header_name: key.clone(),
+                    }
+                })?,
+            );
+        }
         let builder = reqwest::Client::builder()
             .user_agent(Self::user_agent())
-            .default_headers(Self::default_headers());
+            .default_headers(default_headers);
         let builder = if let Some(client_cert_path) =
             self.client_cert_path.as_ref()
         {
@@ -2260,9 +2278,24 @@ impl Client {
     // Bitwarden-Client-Version parses as no version at all) or a server that
     // requires the client certificate would reject those calls.
     fn blocking_client(&self) -> Result<reqwest::blocking::Client> {
+        let mut default_headers = Self::default_headers();
+        for (key, val) in &self.extra_headers {
+            default_headers.insert(
+                axum::http::HeaderName::try_from(key).map_err(|_| {
+                    Error::InvalidHttpHeaderName {
+                        header_name: key.clone(),
+                    }
+                })?,
+                axum::http::HeaderValue::try_from(val).map_err(|_| {
+                    Error::InvalidHttpHeaderValue {
+                        header_name: key.clone(),
+                    }
+                })?,
+            );
+        }
         let builder = reqwest::blocking::Client::builder()
             .user_agent(Self::user_agent())
-            .default_headers(Self::default_headers());
+            .default_headers(default_headers);
         let builder = if let Some(client_cert_path) =
             self.client_cert_path.as_ref()
         {
@@ -4623,7 +4656,7 @@ mod blocking_client_tests {
                 .unwrap();
             request
         });
-        let client = Client::new(&base_url, &base_url, &base_url, None);
+        let client = Client::new(&base_url, &base_url, &base_url, None, vec![]);
         client
             .blocking_client()
             .unwrap()
@@ -4687,7 +4720,7 @@ mod blocking_client_tests {
     fn refused_org_item_operations_retry_the_admin_endpoint() {
         let (base_url, server) =
             scripted_server(vec![400, 200, 404, 200, 200]);
-        let client = Client::new(&base_url, &base_url, &base_url, None);
+        let client = Client::new(&base_url, &base_url, &base_url, None, vec![]);
         client.remove("token", "abc").unwrap();
         client.delete_permanently("token", "abc").unwrap();
         client.restore("token", "abc").unwrap();
@@ -4706,7 +4739,7 @@ mod blocking_client_tests {
     #[test]
     fn a_refused_admin_retry_reports_the_original_error() {
         let (base_url, server) = scripted_server(vec![400, 403, 500]);
-        let client = Client::new(&base_url, &base_url, &base_url, None);
+        let client = Client::new(&base_url, &base_url, &base_url, None, vec![]);
         assert!(matches!(
             client.remove("token", "abc"),
             Err(Error::RequestFailed { status: 400 })

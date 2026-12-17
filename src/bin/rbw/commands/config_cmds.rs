@@ -399,6 +399,10 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                 .parse()
                 .context("sshAgent.confirmSign must be true or false")?;
         }
+        "extraHeaders" => {
+            config.extra_headers = serde_json::from_str(value)
+                .context("extraHeaders must be a JSON array of [name, value] pairs, e.g. [[\"X-Header\",\"val\"]]")?;
+        }
         "gpgCard.enable" => {
             config.gpg_card.enable = value
                 .parse()
@@ -594,6 +598,7 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         "sshAgent.folders" => config.ssh_agent.folders.clear(),
         "sshAgent.field" => config.ssh_agent.field = None,
         "sshAgent.confirmSign" => config.ssh_agent.confirm_sign = false,
+        "extraHeaders" => config.extra_headers.clear(),
         "gpgCard.enable" => config.gpg_card.enable = false,
         "gpgCard.port" => config.gpg_card.port = None,
         "gpgCard.cards" => config.gpg_card.cards = None,

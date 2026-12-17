@@ -38,6 +38,16 @@ pub enum Error {
     #[error("failed to create reqwest client")]
     CreateReqwestClient { source: reqwest::Error },
 
+    #[error("invalid http header name {header_name:?}")]
+    InvalidHttpHeaderName { header_name: String },
+
+    #[error("invalid http header value for header {header_name:?}")]
+    InvalidHttpHeaderValue {
+        /// header_name is the name, not the value, since the value may contain
+        /// secrets.
+        header_name: String,
+    },
+
     #[error("failed to create sso callback server: {err}")]
     CreateSSOCallbackServer { err: std::io::Error },
 

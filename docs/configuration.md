@@ -11,6 +11,11 @@ The main sections are:
   `clientCertPath` (path to a PEM-encoded client certificate for mutual TLS
   authentication with the Bitwarden server). Per-account unlock settings live
   under `unlock`, and account exclusions under `excludeFrom`, and the account's `color`.
+* `extraHeaders` (default empty): additional HTTP headers sent with every API
+  request.  Useful when the server sits behind a reverse proxy that requires
+  header-based authentication (e.g. Cloudflare Access).  Format:
+  `[["Header-Name", "value"], ...]`.  Set with
+  `rbw config set extraHeaders '[["Cf-Access-Client-Id","xxx"],["Cf-Access-Client-Secret","yyy"]]'`.
 * `agent`: `syncInterval` controls background synchronization and
   `lockTimeout` controls how long unlocked keys remain in memory.
 * `upgrade`: `autoRestart` replaces a running agent older than `rbw` with the
