@@ -9,6 +9,7 @@ pub mod desktop;
 pub mod dirs;
 pub mod edit;
 pub mod error;
+pub mod fido2;
 pub mod gpg;
 pub mod identity;
 pub mod item_fields;
@@ -24,8 +25,10 @@ pub mod pwgen;
 pub mod remote_api;
 pub mod rotate;
 pub mod termux;
+pub mod touchid;
 pub mod uri_match;
 pub mod wordlist;
+pub mod yubikey;
 
 #[cfg(target_os = "linux")]
 pub mod creds;

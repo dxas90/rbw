@@ -1,6 +1,7 @@
 use zeroize::Zeroize as _;
 
 pub const CAPACITY: usize = 4096;
+pub const KEYS_LEN: usize = 64;
 
 static REGION_LOCK_WORKS: std::sync::OnceLock<bool> =
     std::sync::OnceLock::new();
@@ -205,6 +206,15 @@ impl Keys {
 
     pub fn mac_key(&self) -> &[u8] {
         &self.keys.data()[32..64]
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != KEYS_LEN {
+            return None;
+        }
+        let mut v = Vec::new();
+        v.extend(bytes.iter().copied());
+        Some(Self { keys: v })
     }
 
     // The whole key material, for handing it to a re-executed agent.

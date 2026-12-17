@@ -648,3 +648,75 @@ pub fn termux_remove(yes: bool) -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Enroll a connected YubiKey for HMAC-secret vault unlock.
+/// Derives the master keys from the master password and wraps them with a
+/// key bound to the YubiKey's HMAC-secret extension.
+pub fn yubikey_enroll(
+    server: &str,
+    email: &str,
+    label: Option<&str>,
+    require_uv: bool,
+) -> anyhow::Result<()> {
+    let mut config = rbw::config::Config::load()?;
+    config.migrate_legacy();
+    let account_name = crate::actions::current_account()
+        .unwrap_or_else(|| config.primary_account_name());
+    let account = config.account(Some(&account_name))?;
+
+    let db = load_db()?;
+
+    let kdf = db.kdf.context("vault not synced: missing KDF")?;
+    let iterations =
+        db.iterations.context("vault not synced: missing KDF iterations")?;
+    let protected_key = db
+        .protected_key
+        .as_deref()
+        .context("vault not synced: missing protected key")?;
+    let protected_private_key = db
+        .protected_private_key
+        .as_deref()
+        .context("vault not synced: missing protected private key")?;
+
+    // Prompt for the master password to derive the master keys locally.
+    let password_str = enroll_password(
+        &config,
+        &account,
+        &account_name,
+        "YubiKey unlock",
+    )?;
+    let mut buf = rbw::locked::Vec::new();
+    buf.extend(password_str.as_bytes().iter().copied());
+    let password = rbw::locked::Password::new(buf);
+
+    let (master_keys, _, _) = rbw::actions::unlock(
+        email,
+        &password,
+        kdf,
+        iterations,
+        db.memory,
+        db.parallelism,
+        protected_key,
+        protected_private_key,
+        &db.protected_org_keys,
+    )
+    .context("master password did not unlock the account")?;
+
+    let profile = rbw::dirs::profile();
+    let entry = rbw::yubikey::enroll(
+        &profile,
+        server,
+        email,
+        label,
+        require_uv,
+        None,
+        &master_keys,
+    )
+    .context("failed to enroll YubiKey")?;
+
+    println!("YubiKey enrolled: {}", entry.label);
+    println!(
+        "\nAdd `unlock.yubikey: true` to your account config to enable automatic YubiKey unlock."
+    );
+    Ok(())
+}
