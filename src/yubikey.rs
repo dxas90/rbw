@@ -252,11 +252,15 @@ pub fn unwrap_master_keys(
     let wrapping_key = derive_wrapping_key(salt, hmac_secret)?;
     let cipherstring = crate::cipherstring::CipherString::new(wrapped_key)?;
     let raw = cipherstring.decrypt_locked_symmetric(&wrapping_key)?;
-    crate::locked::Keys::from_bytes(raw.data()).ok_or_else(|| {
+    // decrypt_locked_symmetric returns a ciphertext-sized buffer (PKCS7
+    // padding not stripped); only the first KEYS_LEN bytes are plaintext.
+    let data = raw.data();
+    let key_bytes = &data[..data.len().min(crate::locked::KEYS_LEN)];
+    crate::locked::Keys::from_bytes(key_bytes).ok_or_else(|| {
         Error::YubikeyStorage {
             message: format!(
                 "unwrapped key has invalid length ({})",
-                raw.data().len()
+                data.len()
             ),
         }
     })

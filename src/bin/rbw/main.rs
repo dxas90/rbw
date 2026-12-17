@@ -5155,7 +5155,7 @@ fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
     let email = account
         .email
         .as_ref()
-        .map(|e| e.resolve())
+        .map(rbw::config::SecretString::resolve)
         .transpose()?
         .unwrap_or_default();
     let server = account.server_name()?;
@@ -5171,7 +5171,6 @@ fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
             // config. Instruct the user to set it and unlock.
             println!("\nAdd `unlock.touchid: true` to your account config, then run `rbw unlock` to enroll.");
             println!("\nAlternatively, use `rbw config set unlock.touchid true` (if supported by your config format).");
-            Ok(())
         }
         TouchidCmd::Remove { yes } => {
             if !rbw::touchid::has_key(&profile, &server, &email) {
@@ -5191,7 +5190,6 @@ fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
             }
             rbw::touchid::delete_key(&profile, &server, &email)?;
             println!("Touch ID key removed.");
-            Ok(())
         }
         TouchidCmd::Status => {
             let enrolled = rbw::touchid::has_key(&profile, &server, &email);
@@ -5201,9 +5199,9 @@ fn run_touchid(touchid: TouchidCmd) -> anyhow::Result<()> {
                 account.name,
                 server,
             );
-            Ok(())
         }
     }
+    Ok(())
 }
 
 fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
@@ -5212,7 +5210,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
     let email = account
         .email
         .as_ref()
-        .map(|e| e.resolve())
+        .map(rbw::config::SecretString::resolve)
         .transpose()?
         .unwrap_or_default();
     let server = account.server_name()?;
@@ -5225,7 +5223,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
             match rbw::yubikey::load_store(&server, &email)? {
                 None => println!("No YubiKey keys enrolled."),
                 Some(store) if store.keys.is_empty() => {
-                    println!("No YubiKey keys enrolled.")
+                    println!("No YubiKey keys enrolled.");
                 }
                 Some(store) => {
                     println!(
@@ -5252,10 +5250,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
                 return Ok(());
             }
             if !yes {
-                eprint!(
-                    "Remove YubiKey '{}' for {}? [y/N] ",
-                    selector, email
-                );
+                eprint!("Remove YubiKey '{selector}' for {email}? [y/N] ");
                 let mut line = String::new();
                 std::io::stdin().read_line(&mut line)?;
                 if !matches!(line.trim(), "y" | "Y" | "yes" | "Yes") {
@@ -5267,7 +5262,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
             if removed {
                 println!("YubiKey key removed.");
             } else {
-                anyhow::bail!("No key matching '{}' found.", selector);
+                anyhow::bail!("No key matching '{selector}' found.");
             }
             Ok(())
         }
@@ -5277,7 +5272,7 @@ fn run_yubikey(yubikey: YubikeyCmd) -> anyhow::Result<()> {
                 return Ok(());
             }
             if !yes {
-                eprint!("Remove all YubiKey keys for {}? [y/N] ", email);
+                eprint!("Remove all YubiKey keys for {email}? [y/N] ");
                 let mut line = String::new();
                 std::io::stdin().read_line(&mut line)?;
                 if !matches!(line.trim(), "y" | "Y" | "yes" | "Yes") {
