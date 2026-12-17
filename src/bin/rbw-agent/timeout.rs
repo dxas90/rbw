@@ -45,9 +45,37 @@ impl Timeout {
                     (_, Event::Request(Action::Set(dur, generation))) => {
                         stream.insert(
                             Streams::Timer,
-                            futures_util::stream::once(tokio::time::sleep(
-                                dur,
-                            ))
+                            futures_util::stream::once(async move {
+                                // Poll SystemTime so the timer keeps counting
+                                // down even when the system is asleep or
+                                // hibernating (tokio::time::sleep and
+                                // Instant::elapsed both pause during sleep).
+                                let start = std::time::SystemTime::now();
+                                loop {
+                                    match start.elapsed() {
+                                        Ok(elapsed) if elapsed >= dur => break,
+                                        Ok(_) => {
+                                            tokio::time::sleep(
+                                                std::time::Duration::from_secs(
+                                                    1,
+                                                ),
+                                            )
+                                            .await;
+                                        }
+                                        // Clock went backwards — expire the
+                                        // timer immediately to stay safe.
+                                        Err(e) => {
+                                            eprintln!(
+                                                "Backwards time jump by \
+                                                 {:.2}s detected, \
+                                                 immediately expire timer.",
+                                                e.duration().as_secs_f32()
+                                            );
+                                            break;
+                                        }
+                                    }
+                                }
+                            })
                             .map(move |()| Event::Timer(generation))
                             .boxed(),
                         );
@@ -111,8 +139,9 @@ mod tests {
     async fn firing_queued_before_a_new_set_is_stale() {
         let (timeout, mut timer) = Timeout::new();
         timeout.set(std::time::Duration::from_millis(1));
-        // let the first timer fire and queue its event
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        // The timer polls every 1s (SystemTime-based to survive sleep), so
+        // wait longer than that before setting the second timer.
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         timeout.set(std::time::Duration::from_secs(3600));
         let fired = timer.recv().await.unwrap();
         assert!(!timeout.is_current(fired));

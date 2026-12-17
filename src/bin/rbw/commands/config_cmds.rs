@@ -165,6 +165,7 @@ pub fn config_get(key: &str) -> anyhow::Result<()> {
             Some(uri_match_default_str(config.default_uri_match).to_string())
         }
         "redact" => Some(config.redact.to_string()),
+        "biometricUnlock" => Some(config.biometric_unlock.to_string()),
         _ => return Err(anyhow::anyhow!("invalid config key: {key}")),
     };
     let Some(value) = value else {
@@ -394,6 +395,15 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
                 rbw::config::SSH_AGENT_PRESENT_FIELD
             );
         }
+        "sshAgent.confirmSign" => {
+            config.ssh_agent.confirm_sign = value
+                .parse()
+                .context("sshAgent.confirmSign must be true or false")?;
+        }
+        "extraHeaders" => {
+            config.extra_headers = serde_json::from_str(value)
+                .context("extraHeaders must be a JSON array of [name, value] pairs, e.g. [[\"X-Header\",\"val\"]]")?;
+        }
         "gpgCard.enable" => {
             config.gpg_card.enable = value
                 .parse()
@@ -531,6 +541,11 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
             config.redact =
                 value.parse().context("failed to parse value for redact")?;
         }
+        "biometricUnlock" => {
+            config.biometric_unlock = value
+                .parse()
+                .context("biometricUnlock must be true or false")?;
+        }
         _ => return Err(anyhow::anyhow!("invalid config key: {key}")),
     }
     config.save()?;
@@ -588,6 +603,8 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         "sshAgent.keys" => config.ssh_agent.keys.clear(),
         "sshAgent.folders" => config.ssh_agent.folders.clear(),
         "sshAgent.field" => config.ssh_agent.field = None,
+        "sshAgent.confirmSign" => config.ssh_agent.confirm_sign = false,
+        "extraHeaders" => config.extra_headers.clear(),
         "gpgCard.enable" => config.gpg_card.enable = false,
         "gpgCard.port" => config.gpg_card.port = None,
         "gpgCard.cards" => config.gpg_card.cards = None,
@@ -688,6 +705,9 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         }
         "redact" => {
             config.redact = false;
+        }
+        "biometricUnlock" => {
+            config.biometric_unlock = false;
         }
         _ => return Err(anyhow::anyhow!("invalid config key: {key}")),
     }

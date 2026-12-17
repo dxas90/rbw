@@ -490,6 +490,9 @@ pub struct SshAgentConfig {
     /// without config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// Ask for pinentry confirmation before signing an SSH signature request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_sign: bool,
 }
 
 impl SshAgentConfig {
@@ -1341,6 +1344,16 @@ pub struct Config {
     // backcompat, no longer generated in new configs
     #[serde(skip_serializing)]
     pub device_id: Option<String>,
+    // Additional HTTP headers to include with every API request.  Useful for
+    // servers behind a reverse proxy that requires header-based auth (e.g.
+    // Cloudflare).  Format: [["Header-Name", "value"], ...]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_headers: Vec<(String, String)>,
+    // Use the Bitwarden desktop app's biometric unlock channel (the same
+    // protocol the official browser extension uses). The desktop app must be
+    // running with browser integration and biometric unlock enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub biometric_unlock: bool,
 }
 
 /// How long a copied secret stays on the system clipboard unless
@@ -2721,6 +2734,7 @@ mod test {
             ],
             folders: vec!["SSH/active".to_string()],
             field: None,
+            confirm_sign: false,
         };
         assert!(!config.serves_all());
         assert!(config.key_selected("x", Some("GitHub")));

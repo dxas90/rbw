@@ -105,6 +105,7 @@ pub enum TwoFactorProviderType {
     Remember = 5,
     OrganizationDuo = 6,
     WebAuthn = 7,
+    RecoveryCode = 8,
 }
 
 impl TwoFactorProviderType {
@@ -186,6 +187,7 @@ impl std::convert::TryFrom<u64> for TwoFactorProviderType {
             5 => Ok(Self::Remember),
             6 => Ok(Self::OrganizationDuo),
             7 => Ok(Self::WebAuthn),
+            8 => Ok(Self::RecoveryCode),
             _ => Err(Error::InvalidTwoFactorProvider {
                 ty: format!("{ty}"),
             }),
@@ -206,6 +208,7 @@ impl std::str::FromStr for TwoFactorProviderType {
             "5" => Ok(Self::Remember),
             "6" => Ok(Self::OrganizationDuo),
             "7" => Ok(Self::WebAuthn),
+            "8" => Ok(Self::RecoveryCode),
             _ => Err(Error::InvalidTwoFactorProvider { ty: ty.to_string() }),
         }
     }

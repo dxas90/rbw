@@ -71,6 +71,12 @@ pub struct State {
     // should all send their own environment over.
     pub last_environment: rbw::protocol::Environment,
 
+    // established channel to the bitwarden desktop app, kept alive across
+    // unlocks so the biometric prompt appears without waiting for connection
+    // + rsa handshake. it only holds a transport key, no vault material.
+    pub bitwarden_desktop_channel:
+        Option<crate::bitwarden_desktop::DesktopChannel>,
+
     #[cfg(feature = "clipboard")]
     pub clipboard: Option<arboard::Clipboard>,
 }
@@ -313,6 +319,7 @@ mod tests {
             sync_timeout_duration: std::time::Duration::ZERO,
             notifications_handler: crate::notifications::Handler::new(),
             last_environment: rbw::protocol::Environment::default(),
+            bitwarden_desktop_channel: None,
             #[cfg(feature = "clipboard")]
             clipboard: None,
         };

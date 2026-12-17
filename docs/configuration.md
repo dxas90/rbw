@@ -8,8 +8,22 @@ The main sections are:
 
 * `accounts` and `primaryAccount`: account connection settings use keys such
   as `ssoId`, `baseUrl`, `identityUrl`, `uiUrl`, `notificationsUrl`, and
-  `clientCertPath`. Per-account unlock settings live under `unlock`, and
-  account exclusions under `excludeFrom`, and the account's `color`.
+  `clientCertPath` (path to a PEM-encoded client certificate for mutual TLS
+  authentication with the Bitwarden server). Per-account unlock settings live
+  under `unlock`, and account exclusions under `excludeFrom`, and the account's `color`.
+* `extraHeaders` (default empty): additional HTTP headers sent with every API
+  request.  Useful when the server sits behind a reverse proxy that requires
+  header-based authentication (e.g. Cloudflare Access).  Format:
+  `[["Header-Name", "value"], ...]`.  Set with
+  `rbw config set extraHeaders '[["Cf-Access-Client-Id","xxx"],["Cf-Access-Client-Secret","yyy"]]'`.
+* `biometricUnlock` (default `false`): if `true`, `rbw-agent` will first try
+  to unlock using the Bitwarden desktop app's biometric unlock channel — the
+  same protocol the official browser extension uses.  The desktop app must be
+  running with "browser integration" and biometric unlock enabled; it will
+  show the OS biometric prompt.  If the desktop app is unavailable or the
+  unlock fails, `rbw` falls back to Touch ID / YubiKey / pinentry as usual.
+  Note: this relies on an internal Bitwarden protocol that may change between
+  desktop app releases.
 * `agent`: `syncInterval` controls background synchronization and
   `lockTimeout` controls how long unlocked keys remain in memory.
 * `upgrade`: `autoRestart` replaces a running agent older than `rbw` with the
@@ -31,7 +45,8 @@ The main sections are:
 * `sshAgent`: which SSH keys the agent's ssh agent serves: `keys` (item
   names with `*`/`?` wildcards, or ids), `folders` (folder names) and
   `field` (a custom field that must be explicitly true). With none set, every
-  key is served. See [SSH agent](ssh-agent.md).
+  key is served. `confirmSign` (default false) asks for a pinentry
+  confirmation before signing each SSH signature request. See [SSH agent](ssh-agent.md).
 * `gpgCard`: `enable` offers the vault's GPG keys to GnuPG as virtual
   OpenPGP smartcards through pcscd's vpcd reader; `port` is the first port
   (default 35963), `cards` how many cards (default 2). Read when rbw-agent

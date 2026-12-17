@@ -873,6 +873,36 @@ async fn unlock_state(
         let description =
             format!("Unlock account '{}' ({email})", account.name);
 
+        // Try biometric unlock via the Bitwarden desktop app before anything
+        // else -- no password prompt, just the OS biometric challenge.
+        if rbw::config::Config::load_async().await?.biometric_unlock {
+            match biometric_unlock(
+                state.clone(),
+                db.access_token.as_deref(),
+                &protected_private_key,
+                &db.protected_org_keys,
+            )
+            .await
+            {
+                Ok((keys, org_keys, rsa_private_key)) => {
+                    return unlock_success(
+                        state,
+                        keys,
+                        org_keys,
+                        rsa_private_key,
+                        account,
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "biometric unlock failed, falling back to \
+                         pinentry: {e:#}"
+                    );
+                }
+            }
+        }
+
         // Try Touch ID before prompting for the master password.
         let server = account.server_name().unwrap_or_default();
         let profile = rbw::dirs::profile();
@@ -1110,6 +1140,36 @@ async fn unlock_success(
     );
     cascade_unlock(&account.name);
     Ok(())
+}
+
+async fn biometric_unlock(
+    state: std::sync::Arc<tokio::sync::Mutex<crate::state::State>>,
+    access_token: Option<&str>,
+    protected_private_key: &str,
+    protected_org_keys: &std::collections::HashMap<String, String>,
+) -> anyhow::Result<(
+    rbw::locked::Keys,
+    std::collections::HashMap<String, rbw::locked::Keys>,
+    rbw::locked::PrivateKey,
+)> {
+    let access_token = access_token.context("not logged in")?;
+    let cached = state.lock().await.bitwarden_desktop_channel.take();
+    let (res, channel) =
+        crate::bitwarden_desktop::unlock_user_key(cached, access_token).await;
+    state.lock().await.bitwarden_desktop_channel = channel;
+    let key = res?;
+    Ok(rbw::actions::unlock_with_keys(
+        key,
+        protected_private_key,
+        protected_org_keys,
+    )?)
+}
+
+pub async fn connect_bitwarden_desktop(
+) -> anyhow::Result<crate::bitwarden_desktop::DesktopChannel> {
+    let db = load_db(&resolve_account(None).await?).await?;
+    let access_token = db.access_token.context("not logged in")?;
+    crate::bitwarden_desktop::connect_channel(&access_token).await
 }
 
 // Unlocking an account also unlocks the accounts whose master password is

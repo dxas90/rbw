@@ -12,6 +12,31 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # Every push and pull request: unsigned packages for temporary loading
+  # (Firefox about:debugging, Chromium "Load unpacked" after unzipping).
+  # The release workflow signs them when a version is tagged.
+  browser-extensions:
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check extension scripts
+        run: |
+          for script in browser/extension/*.js browser/browser-daemon/*.js
+          do
+            node --check "$script"
+          done
+      - name: Check browser extension behavior
+        run: node --test browser/tests/clipboard.mjs browser/tests/webauthn.mjs browser/tests/passkey-shim.mjs browser/tests/fill-targets.mjs browser/tests/error-detail.mjs browser/tests/top-layer.mjs browser/tests/inline-verification.mjs browser/tests/chooser-placement.mjs browser/tests/audit-sections.mjs browser/tests/i18n.mjs
+      - name: Build unsigned browser packages
+        run: python3 browser/build.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-extensions-unsigned
+          path: |
+            browser/dist/rbw-firefox.zip
+            browser/dist/rbw-chromium.zip
+          if-no-files-found: error
   build:
     if: github.event_name != 'push' || github.ref_type != 'tag'
     runs-on: ubuntu-latest
@@ -31,7 +56,6 @@ jobs:
             target/debug/rbw-agent
             target/debug/rbw-browser
           if-no-files-found: error
-
   build-musl:
     if: github.event_name != 'push' || github.ref_type != 'tag'
     runs-on: ubuntu-latest
@@ -44,44 +68,57 @@ jobs:
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: TARGET_CC=clang-18 TARGET_AR=llvm-ar-18 cargo build --all-targets --no-default-features --features clipboard --target x86_64-unknown-linux-musl
+  # Images are published on pushes and manual runs, never on pull requests.
+  docker:
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: pschmitt/ci-workflows/.github/workflows/docker-native.yaml@main
+    with:
+      image-name: dxas90/rbw
 
-  build-linux-arm64:
-    if: github.event_name != 'push' || github.ref_type != 'tag'
-    runs-on: ubuntu-24.04-arm
+  rbw-auto:
+    needs: docker
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --all-targets --all-features
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
-          name: rbw-aarch64-unknown-linux-gnu-debug
-          path: |
-            target/debug/rbw
-            target/debug/rbw-agent
-            target/debug/rbw-browser
-          if-no-files-found: error
-
-  build-darwin-arm64:
-    if: github.event_name != 'push' || github.ref_type != 'tag'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # hybrid-passkey depends on Linux-only crates (bluer, webauthn-authenticator-rs);
-      # build with clipboard only on macOS.
-      - run: cargo build --all-targets --no-default-features --features clipboard
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: rbw-aarch64-apple-darwin-debug
-          path: |
-            target/debug/rbw
-            target/debug/rbw-agent
-            target/debug/rbw-browser
-          if-no-files-found: error
+          context: ./auto
+          file: ./auto/Dockerfile
+          build-args: |
+            RBW_IMAGE=ghcr.io/dxas90/rbw:sha-${{ github.sha }}
+          push: true
+          tags: ghcr.io/dxas90/rbw-auto:sha-${{ github.sha }}
+      # Runs for different refs can overlap; only move latest if rbw still matches.
+      - name: Publish latest if the rbw latest image still matches
+        run: |
+          latest_digest=$(docker buildx imagetools inspect ghcr.io/dxas90/rbw:latest --format '{{json .Manifest}}' | jq -r .digest)
+          source_digest=$(docker buildx imagetools inspect "ghcr.io/dxas90/rbw:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r .digest)
+          if [[ -n "$latest_digest" && "$latest_digest" == "$source_digest" ]]
+          then
+            docker buildx imagetools create \
+              --tag ghcr.io/dxas90/rbw-auto:latest \
+              "ghcr.io/dxas90/rbw-auto:sha-$GITHUB_SHA"
+          else
+            echo "Skipping latest: rbw:latest is not this commit's image"
+          fi
+      - name: Publish the release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          docker buildx imagetools create \
+            --tag "ghcr.io/dxas90/rbw-auto:${GITHUB_REF_NAME#v}" \
+            "ghcr.io/dxas90/rbw-auto:sha-$GITHUB_SHA"

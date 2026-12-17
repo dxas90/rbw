@@ -3,6 +3,7 @@ use anyhow::Context as _;
 mod actions;
 mod agent;
 mod api;
+mod bitwarden_desktop;
 mod clipboard;
 mod daemon;
 mod debugger;
@@ -90,6 +91,7 @@ async fn tokio_main(
             last_environment: rbw::protocol::Environment::from_process(
                 std::env::var_os("RBW_TTY"),
             ),
+            bitwarden_desktop_channel: None,
             #[cfg(feature = "clipboard")]
             clipboard: arboard::Clipboard::new()
                 .inspect_err(|e| {
@@ -113,6 +115,25 @@ async fn tokio_main(
             );
             tokio::spawn(resubscribe(state.clone()));
         }
+    }
+    // pre-establish the channel to the desktop app so the first biometric
+    // unlock doesn't have to wait for the connection + rsa handshake
+    if config.biometric_unlock {
+        let state = state.clone();
+        tokio::spawn(async move {
+            match crate::actions::connect_bitwarden_desktop().await {
+                Ok(channel) => {
+                    state.lock().await.bitwarden_desktop_channel =
+                        Some(channel);
+                }
+                Err(e) => {
+                    log::debug!(
+                        "couldn't pre-connect to bitwarden desktop app: \
+                         {e:#}"
+                    );
+                }
+            }
+        });
     }
     for stream in connections {
         crate::agent::serve(stream, state.clone());

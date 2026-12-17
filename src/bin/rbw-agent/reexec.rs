@@ -676,6 +676,7 @@ mod tests {
             sync_timeout_duration: std::time::Duration::ZERO,
             notifications_handler: crate::notifications::Handler::new(),
             last_environment: rbw::protocol::Environment::from_process(None),
+            bitwarden_desktop_channel: None,
             #[cfg(feature = "clipboard")]
             clipboard: None,
         };
