@@ -79,11 +79,9 @@ fn cipherstring_to_enc_obj(
             iv: rbw::base64::encode(iv),
             mac: mac.as_ref().map(rbw::base64::encode),
         }),
-        rbw::cipherstring::CipherString::Asymmetric { .. } => {
-            Err(anyhow::anyhow!(
-                "asymmetric cipherstring not supported for ipc"
-            ))
-        }
+        rbw::cipherstring::CipherString::Asymmetric { .. } => Err(
+            anyhow::anyhow!("asymmetric cipherstring not supported for ipc"),
+        ),
     }
 }
 
@@ -500,8 +498,7 @@ where
         );
 
         loop {
-            let frame =
-                read_frame(&mut self.stream).await.map_err(broken)?;
+            let frame = read_frame(&mut self.stream).await.map_err(broken)?;
             let msg: IncomingFrame =
                 serde_json::from_slice(&frame).map_err(broken)?;
             if msg.app_id.as_deref() != Some(self.app_id.as_str()) {
@@ -652,7 +649,9 @@ mod tests {
     #[tokio::test]
     async fn frame_round_trip() {
         let (mut a, mut b) = tokio::io::duplex(4096);
-        super::write_frame(&mut a, b"{\"hello\":true}").await.unwrap();
+        super::write_frame(&mut a, b"{\"hello\":true}")
+            .await
+            .unwrap();
         assert_eq!(
             super::read_frame(&mut b).await.unwrap(),
             b"{\"hello\":true}"

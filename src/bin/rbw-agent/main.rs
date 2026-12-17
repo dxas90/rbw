@@ -2,8 +2,8 @@ use anyhow::Context as _;
 
 mod actions;
 mod agent;
-mod bitwarden_desktop;
 mod api;
+mod bitwarden_desktop;
 mod clipboard;
 mod daemon;
 mod debugger;

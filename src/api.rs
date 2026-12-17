@@ -4656,7 +4656,8 @@ mod blocking_client_tests {
                 .unwrap();
             request
         });
-        let client = Client::new(&base_url, &base_url, &base_url, None, vec![]);
+        let client =
+            Client::new(&base_url, &base_url, &base_url, None, vec![]);
         client
             .blocking_client()
             .unwrap()
@@ -4720,7 +4721,8 @@ mod blocking_client_tests {
     fn refused_org_item_operations_retry_the_admin_endpoint() {
         let (base_url, server) =
             scripted_server(vec![400, 200, 404, 200, 200]);
-        let client = Client::new(&base_url, &base_url, &base_url, None, vec![]);
+        let client =
+            Client::new(&base_url, &base_url, &base_url, None, vec![]);
         client.remove("token", "abc").unwrap();
         client.delete_permanently("token", "abc").unwrap();
         client.restore("token", "abc").unwrap();
@@ -4739,7 +4741,8 @@ mod blocking_client_tests {
     #[test]
     fn a_refused_admin_retry_reports_the_original_error() {
         let (base_url, server) = scripted_server(vec![400, 403, 500]);
-        let client = Client::new(&base_url, &base_url, &base_url, None, vec![]);
+        let client =
+            Client::new(&base_url, &base_url, &base_url, None, vec![]);
         assert!(matches!(
             client.remove("token", "abc"),
             Err(Error::RequestFailed { status: 400 })

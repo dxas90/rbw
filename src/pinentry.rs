@@ -226,12 +226,12 @@ pub async fn confirm(
 
     let mut buf = [0u8; 64];
     let mut stdout = child.stdout.take().unwrap();
-    let confirmed = match read_password(ncommands, &mut buf, &mut stdout).await
-    {
-        Ok(_) => true,
-        Err(Error::PinentryCancelled) => false,
-        Err(e) => return Err(e),
-    };
+    let confirmed =
+        match read_password(ncommands, &mut buf, &mut stdout).await {
+            Ok(_) => true,
+            Err(Error::PinentryCancelled) => false,
+            Err(e) => return Err(e),
+        };
 
     child
         .wait()
