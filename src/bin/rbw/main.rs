@@ -407,7 +407,7 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
         "Account and server",
         &[
             "config", "account", "register", "login", "unlock", "unlocked",
-            "status", "sync", "lock", "security",
+            "status", "sync", "lock", "security", "touchid", "yubikey",
         ],
     ),
     (
