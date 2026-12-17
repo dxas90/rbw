@@ -256,6 +256,13 @@ pub enum Error {
     #[error("session has expired; please log in again")]
     SessionExpired,
 
+    #[error(
+        "refresh token is invalid or has been revoked (the master password \
+         may have been changed); run `rbw purge` and then `rbw login` to \
+         re-authenticate"
+    )]
+    RefreshTokenInvalid,
+
     #[error("can't rotate the account key: {reason}")]
     KeyRotation { reason: String },
 

@@ -4288,9 +4288,9 @@ impl Client {
                 if let Ok(error_res) =
                     serde_json::from_str::<ConnectErrorRes>(&body)
                 {
-                    if error_res.error == "invalid_grant" {
-                        return Err(Error::SessionExpired);
-                    }
+                    return Err(classify_refresh_token_error(
+                        &error_res, code,
+                    ));
                 }
                 if body.is_empty() {
                     Err(Error::RequestFailed { status: code })
@@ -4333,9 +4333,9 @@ impl Client {
                 if let Ok(error_res) =
                     serde_json::from_str::<ConnectErrorRes>(&body)
                 {
-                    if error_res.error == "invalid_grant" {
-                        return Err(Error::SessionExpired);
-                    }
+                    return Err(classify_refresh_token_error(
+                        &error_res, code,
+                    ));
                 }
                 if body.is_empty() {
                     Err(Error::RequestFailed { status: code })
@@ -4625,6 +4625,109 @@ fn classify_login_error(error_res: &ConnectErrorRes, code: u16) -> Error {
 
     log::warn!("unexpected error received during login: {error_res:?}");
     Error::RequestFailed { status: code }
+}
+
+fn classify_refresh_token_error(
+    error_res: &ConnectErrorRes,
+    code: u16,
+) -> Error {
+    match error_res.error.as_str() {
+        "invalid_grant" => Error::RefreshTokenInvalid,
+        "invalid_client" => Error::IncorrectApiKey,
+        _ => {
+            log::warn!(
+                "unexpected error received during token refresh: \
+                 {error_res:?}"
+            );
+            Error::RequestFailed { status: code }
+        }
+    }
+}
+
+#[cfg(test)]
+mod refresh_token_tests {
+    use super::*;
+    use std::io::{Read as _, Write as _};
+
+    fn spawn_mock_identity(body: &'static str, status: u16) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let n = stream.read(&mut chunk).unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let resp = format!(
+                "HTTP/1.1 {status} X\r\n\
+                 Content-Type: application/json\r\n\
+                 Content-Length: {}\r\n\
+                 Connection: close\r\n\r\n\
+                 {body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn classify_invalid_grant() {
+        let res = ConnectErrorRes {
+            error: "invalid_grant".into(),
+            error_description: None,
+            error_model: None,
+            two_factor_providers: None,
+            two_factor_providers2: None,
+            sso_email_2fa_session_token: None,
+        };
+        assert!(matches!(
+            classify_refresh_token_error(&res, 400),
+            Error::RefreshTokenInvalid
+        ));
+    }
+
+    #[test]
+    fn classify_invalid_client() {
+        let res = ConnectErrorRes {
+            error: "invalid_client".into(),
+            error_description: None,
+            error_model: None,
+            two_factor_providers: None,
+            two_factor_providers2: None,
+            sso_email_2fa_session_token: None,
+        };
+        assert!(matches!(
+            classify_refresh_token_error(&res, 400),
+            Error::IncorrectApiKey
+        ));
+    }
+
+    #[tokio::test]
+    async fn refresh_rejects_invalid_grant() {
+        let url = spawn_mock_identity(r#"{"error":"invalid_grant"}"#, 400);
+        let client =
+            Client::new("http://127.0.0.1", &url, &url, None, vec![]);
+        let res = client.exchange_refresh_token_async("bogus").await;
+        assert!(matches!(res, Err(Error::RefreshTokenInvalid)));
+    }
+
+    #[tokio::test]
+    async fn refresh_success_path() {
+        let url = spawn_mock_identity(r#"{"access_token":"new-token"}"#, 200);
+        let client =
+            Client::new("http://127.0.0.1", &url, &url, None, vec![]);
+        let res = client.exchange_refresh_token_async("bogus").await;
+        assert_eq!(res.unwrap().0, "new-token");
+    }
 }
 
 #[cfg(test)]
