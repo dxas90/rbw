@@ -251,8 +251,7 @@ pub fn unwrap_master_keys(
 ) -> Result<crate::locked::Keys> {
     let wrapping_key = derive_wrapping_key(salt, hmac_secret)?;
     let cipherstring = crate::cipherstring::CipherString::new(wrapped_key)?;
-    let raw =
-        cipherstring.decrypt_locked_symmetric(&wrapping_key)?;
+    let raw = cipherstring.decrypt_locked_symmetric(&wrapping_key)?;
     crate::locked::Keys::from_bytes(raw.data()).ok_or_else(|| {
         Error::YubikeyStorage {
             message: format!(
@@ -267,7 +266,9 @@ pub fn decode_credential_ids(store: &YubikeyStore) -> Vec<Vec<u8>> {
     store
         .keys
         .iter()
-        .filter_map(|k| crate::base64::decode_url_safe_no_pad(&k.credential_id).ok())
+        .filter_map(|k| {
+            crate::base64::decode_url_safe_no_pad(&k.credential_id).ok()
+        })
         .collect()
 }
 

@@ -1,4 +1,3 @@
-
 use crate::prelude::*;
 use sha2::Digest as _;
 use zeroize::Zeroize as _;
@@ -263,7 +262,6 @@ mod transport {
     use crate::prelude::*;
 
     use ctap_hid_fido2::{
-        FidoKeyHid, FidoKeyHidFactory, HidInfo, LibCfg,
         fidokey::{
             get_assertion::{
                 Extension as GetExtension, GetAssertionArgsBuilder,
@@ -273,15 +271,16 @@ mod transport {
             },
         },
         public_key_credential_user_entity::PublicKeyCredentialUserEntity,
+        FidoKeyHid, FidoKeyHidFactory, HidInfo, LibCfg,
     };
     use rand::Rng as _;
     use zeroize::Zeroize as _;
 
     use super::{
-        CreatedHmacCredential, DeviceInfo, HmacSecretResult,
-        PasskeyAssertionResult, PinDecision, UvPolicy,
         bitwarden_webauthn_prf_ctap2_salt, build_assertion_payload,
-        build_client_data_json, decide_uv_for_device,
+        build_client_data_json, decide_uv_for_device, CreatedHmacCredential,
+        DeviceInfo, HmacSecretResult, PasskeyAssertionResult, PinDecision,
+        UvPolicy,
     };
 
     type HidJob = Box<dyn FnOnce() + Send + 'static>;
@@ -1169,8 +1168,8 @@ mod transport {
     use crate::prelude::*;
 
     use super::{
-        CreatedHmacCredential, DeviceInfo, HmacSecretResult,
-        PasskeyAssertionResult, UvPolicy, unsupported_error,
+        unsupported_error, CreatedHmacCredential, DeviceInfo,
+        HmacSecretResult, PasskeyAssertionResult, UvPolicy,
     };
 
     fn unsupported() -> Error {
