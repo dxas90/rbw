@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 
 use anyhow::Context as _;
 use rustix::termios::{
