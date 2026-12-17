@@ -382,9 +382,11 @@ where
 
         write_frame(&mut stream, br#"{"clientType":"cli"}"#).await?;
 
-        let mut rng = rand::rng();
-        let private_key = rsa::PrivateKey::new(&mut rng, 2048)
-            .context("failed to generate rsa key")?;
+        let private_key = {
+            let mut rng = rand::rng();
+            rsa::PrivateKey::new(&mut rng, 2048)
+                .context("failed to generate rsa key")?
+        };
 
         let public_key_der = private_key
             .to_public_key()
@@ -700,10 +702,12 @@ mod tests {
         .unwrap();
 
         let secret: Vec<u8> = (100..164).collect(); // 64 bytes
-        let mut rng = rand::rng();
-        let encrypted_secret = client_pubkey
-            .encrypt(&mut rng, rsa::Oaep::<sha1::Sha1>::new(), &secret)
-            .unwrap();
+        let encrypted_secret = {
+            let mut rng = rand::rng();
+            client_pubkey
+                .encrypt(&mut rng, rsa::Oaep::<sha1::Sha1>::new(), &secret)
+                .unwrap()
+        };
         super::write_frame(
             server,
             &serde_json::to_vec(&serde_json::json!({
