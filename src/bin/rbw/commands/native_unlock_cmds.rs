@@ -649,9 +649,9 @@ pub fn termux_remove(yes: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Enroll a connected YubiKey for HMAC-secret vault unlock.
+/// Enroll a connected `YubiKey` for HMAC-secret vault unlock.
 /// Derives the master keys from the master password and wraps them with a
-/// key bound to the YubiKey's HMAC-secret extension.
+/// key bound to the `YubiKey`'s HMAC-secret extension.
 pub fn yubikey_enroll(
     server: &str,
     email: &str,
