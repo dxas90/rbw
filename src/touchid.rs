@@ -187,10 +187,10 @@ mod platform {
                     } else {
                         Err(LAError::AuthenticationFailed.0)
                     };
-                    if let Ok(mut guard) = tx.lock()
-                        && let Some(sender) = guard.take()
-                    {
-                        let _ = sender.send(res);
+                    if let Ok(mut guard) = tx.lock() {
+                        if let Some(sender) = guard.take() {
+                            let _ = sender.send(res);
+                        }
                     }
                 },
             );

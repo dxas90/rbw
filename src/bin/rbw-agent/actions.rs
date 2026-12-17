@@ -865,14 +865,9 @@ async fn unlock_state(
                 Ok((keys, org_keys, rsa_private_key)) => {
                     if account.unlock.touchid {
                         if let Err(e) = rbw::touchid::store_key(
-                            &profile,
-                            server,
-                            &email,
-                            &keys,
+                            &profile, server, &email, &keys,
                         ) {
-                            log::warn!(
-                                "failed to store touch id key: {e}"
-                            );
+                            log::warn!("failed to store touch id key: {e}");
                         }
                     }
                     return unlock_success(
@@ -882,7 +877,7 @@ async fn unlock_state(
                         rsa_private_key,
                         account,
                     )
-                    .await
+                    .await;
                 }
                 Err(e) => return Err(e).context("failed to unlock database"),
             }
@@ -942,14 +937,9 @@ async fn unlock_state(
                 Ok((keys, org_keys, rsa_private_key)) => {
                     if account.unlock.touchid {
                         if let Err(e) = rbw::touchid::store_key(
-                            &profile,
-                            server,
-                            &email,
-                            &keys,
+                            &profile, server, &email, &keys,
                         ) {
-                            log::warn!(
-                                "failed to store touch id key: {e}"
-                            );
+                            log::warn!("failed to store touch id key: {e}");
                         }
                     }
                     unlock_success(
