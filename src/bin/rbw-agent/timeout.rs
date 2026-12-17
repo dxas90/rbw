@@ -139,8 +139,9 @@ mod tests {
     async fn firing_queued_before_a_new_set_is_stale() {
         let (timeout, mut timer) = Timeout::new();
         timeout.set(std::time::Duration::from_millis(1));
-        // let the first timer fire and queue its event
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        // The timer polls every 1s (SystemTime-based to survive sleep), so
+        // wait longer than that before setting the second timer.
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         timeout.set(std::time::Duration::from_secs(3600));
         let fired = timer.recv().await.unwrap();
         assert!(!timeout.is_current(fired));
