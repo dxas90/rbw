@@ -165,6 +165,7 @@ pub fn config_get(key: &str) -> anyhow::Result<()> {
             Some(uri_match_default_str(config.default_uri_match).to_string())
         }
         "redact" => Some(config.redact.to_string()),
+        "biometricUnlock" => Some(config.biometric_unlock.to_string()),
         _ => return Err(anyhow::anyhow!("invalid config key: {key}")),
     };
     let Some(value) = value else {
@@ -540,6 +541,11 @@ pub fn config_set(key: &str, value: &str) -> anyhow::Result<()> {
             config.redact =
                 value.parse().context("failed to parse value for redact")?;
         }
+        "biometricUnlock" => {
+            config.biometric_unlock = value
+                .parse()
+                .context("biometricUnlock must be true or false")?;
+        }
         _ => return Err(anyhow::anyhow!("invalid config key: {key}")),
     }
     config.save()?;
@@ -699,6 +705,9 @@ pub fn config_unset(key: &str) -> anyhow::Result<()> {
         }
         "redact" => {
             config.redact = false;
+        }
+        "biometricUnlock" => {
+            config.biometric_unlock = false;
         }
         _ => return Err(anyhow::anyhow!("invalid config key: {key}")),
     }

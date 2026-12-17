@@ -1349,6 +1349,11 @@ pub struct Config {
     // Cloudflare).  Format: [["Header-Name", "value"], ...]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_headers: Vec<(String, String)>,
+    // Use the Bitwarden desktop app's biometric unlock channel (the same
+    // protocol the official browser extension uses). The desktop app must be
+    // running with browser integration and biometric unlock enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub biometric_unlock: bool,
 }
 
 /// How long a copied secret stays on the system clipboard unless

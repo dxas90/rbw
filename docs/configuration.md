@@ -16,6 +16,14 @@ The main sections are:
   header-based authentication (e.g. Cloudflare Access).  Format:
   `[["Header-Name", "value"], ...]`.  Set with
   `rbw config set extraHeaders '[["Cf-Access-Client-Id","xxx"],["Cf-Access-Client-Secret","yyy"]]'`.
+* `biometricUnlock` (default `false`): if `true`, `rbw-agent` will first try
+  to unlock using the Bitwarden desktop app's biometric unlock channel — the
+  same protocol the official browser extension uses.  The desktop app must be
+  running with "browser integration" and biometric unlock enabled; it will
+  show the OS biometric prompt.  If the desktop app is unavailable or the
+  unlock fails, `rbw` falls back to Touch ID / YubiKey / pinentry as usual.
+  Note: this relies on an internal Bitwarden protocol that may change between
+  desktop app releases.
 * `agent`: `syncInterval` controls background synchronization and
   `lockTimeout` controls how long unlocked keys remain in memory.
 * `upgrade`: `autoRestart` replaces a running agent older than `rbw` with the
