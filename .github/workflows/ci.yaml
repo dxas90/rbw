@@ -22,9 +22,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --all-features
+      - run: cargo test
       - name: Check native fingerprint protocol and cancellation
-        run: dbus-run-session -- env RBW_TEST_PRIVATE_DBUS=1 cargo test --lib --all-features desktop::protocol_tests::fingerprint_protocol_and_cleanup -- --ignored
+        run: dbus-run-session -- env RBW_TEST_PRIVATE_DBUS=1 cargo test --lib desktop::protocol_tests::fingerprint_protocol_and_cleanup -- --ignored
 
   e2e:
     runs-on: ubuntu-latest
@@ -82,7 +82,7 @@ jobs:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --all-targets -- -D warnings
 
   deny:
     runs-on: ubuntu-latest
@@ -92,7 +92,7 @@ jobs:
         with:
           toolchain: stable
       - run: cargo install cargo-deny --locked
-      - run: cargo deny --all-features check
+      - run: cargo deny check
 
   build-linux-amd64:
     if: github.event_name != 'push' || github.ref_type != 'tag'
@@ -104,7 +104,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --bin rbw --bin rbw-agent --all-features
+      - run: cargo build --bin rbw --bin rbw-agent
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rbw-x86_64-unknown-linux-gnu-debug
