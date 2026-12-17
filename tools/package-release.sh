@@ -14,7 +14,6 @@ bin="target/${target}/release/rbw"
 mkdir "$pkg"
 cp "$bin" \
   "target/${target}/release/rbw-agent" \
-  "target/${target}/release/rbw-browser" \
   LICENSE README.md "$pkg/"
 
 if [[ "$target" == "aarch64-linux-android" ]]
@@ -25,6 +24,15 @@ then
     local qemu
     qemu="$(command -v qemu-aarch64-static || command -v qemu-aarch64)"
     "$qemu" -L "$PWD/android-bionic-sysroot" "$bin" "$@"
+  }
+elif [[ "$target" == "aarch64-unknown-linux-gnu" ]]
+then
+  # Cross-compiled arm64 binary; run via QEMU with the cross sysroot.
+  # Set QEMU_LD_PREFIX=/usr/aarch64-linux-gnu before calling this script.
+  run_bin() {
+    local qemu
+    qemu="$(command -v qemu-aarch64-static || command -v qemu-aarch64)"
+    "$qemu" "$bin" "$@"
   }
 else
   run_bin() { "./$bin" "$@"; }
@@ -48,6 +56,5 @@ gzip -t "$pkg.tar.gz"
 "$tar_bin" -tzf "$pkg.tar.gz" > "$pkg.contents"
 grep -Fqx "$pkg/rbw" "$pkg.contents"
 grep -Fqx "$pkg/rbw-agent" "$pkg.contents"
-grep -Fqx "$pkg/rbw-browser" "$pkg.contents"
 
 # vim: set ft=sh et ts=2 sw=2 :

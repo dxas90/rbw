@@ -32,7 +32,6 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-          - target: x86_64-unknown-linux-musl
           - target: aarch64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -45,10 +44,7 @@ jobs:
         run: |
           echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
           echo "RUSTFLAGS=--remap-path-prefix=${GITHUB_WORKSPACE}=." >> "$GITHUB_ENV"
-      - name: Install musl build tools
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: sudo apt-get update && sudo apt-get install -y clang-18
-      - name: Install ARM cross-compilation tool
+      - name: Install cross for arm64 build
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: cargo install cross --locked
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -58,20 +54,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ${{ matrix.target }}
-      - name: Build (musl)
-        if: matrix.target == 'x86_64-unknown-linux-musl'
-        run: TARGET_CC=clang-18 TARGET_AR=llvm-ar-18 cargo build --locked --release --no-default-features --features clipboard --target x86_64-unknown-linux-musl
-      - name: Build (arm64 linux via cross)
+      - name: Build (arm64 via cross)
         if: matrix.target == 'aarch64-unknown-linux-gnu'
-        run: cross build --locked --release --no-default-features --features clipboard --target aarch64-unknown-linux-gnu
+        run: cross build --locked --release --bin rbw --bin rbw-agent --no-default-features --features clipboard --target aarch64-unknown-linux-gnu
       - name: Build
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: cargo build --locked --release --target ${{ matrix.target }}
-      - name: Install QEMU for packaging arm64 binary
+        run: cargo build --locked --release --bin rbw --bin rbw-agent --target ${{ matrix.target }}
+      - name: Register arm64 binfmt and install sysroot for shell completion generation
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: |
-          sudo apt-get update && sudo apt-get install -y qemu-user-static
-          sudo update-binfmts --enable qemu-aarch64 2>/dev/null || true
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static binfmt-support libc6-arm64-cross
+          sudo update-binfmts --enable qemu-aarch64
+          echo "QEMU_LD_PREFIX=/usr/aarch64-linux-gnu" >> "$GITHUB_ENV"
       - name: Package
         run: tools/package-release.sh "${{ matrix.target }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
