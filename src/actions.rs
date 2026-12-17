@@ -130,6 +130,27 @@ pub fn unlock<S: std::hash::BuildHasher>(
     Ok((key, org_keys, private_key))
 }
 
+/// Unlock using pre-derived master keys (Touch ID, YubiKey, etc.) without
+/// requiring the master password.  The caller is responsible for supplying
+/// keys that actually decrypt `protected_private_key`.
+pub fn unlock_with_keys<S: std::hash::BuildHasher>(
+    master_keys: crate::locked::Keys,
+    protected_private_key: &str,
+    protected_org_keys: &std::collections::HashMap<String, String, S>,
+) -> Result<(
+    crate::locked::Keys,
+    std::collections::HashMap<String, crate::locked::Keys>,
+    crate::locked::PrivateKey,
+)> {
+    let protected_private_key =
+        crate::cipherstring::CipherString::new(protected_private_key)?;
+    let private_key = crate::locked::PrivateKey::new(
+        protected_private_key.decrypt_locked_symmetric(&master_keys)?,
+    );
+    let org_keys = decrypt_org_keys(&private_key, protected_org_keys)?;
+    Ok((master_keys, org_keys, private_key))
+}
+
 // Decrypts every org key in `protected_org_keys` using `private_key` (the
 // account's own RSA private key, itself only decryptable with the master
 // password -- see `unlock`). Also called after every `sync`, using the

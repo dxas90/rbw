@@ -762,6 +762,93 @@ async fn unlock_state(
         let description =
             format!("Unlock account '{}' ({email})", account.name);
 
+        // Try Touch ID before prompting for the master password.
+        let server = account.server_name().unwrap_or_default();
+        let profile = rbw::dirs::profile();
+        match rbw::touchid::unlock(&profile, server, &email, &description) {
+            rbw::touchid::AuthOutcome::Authenticated(keys) => {
+                match rbw::actions::unlock_with_keys(
+                    keys,
+                    &protected_private_key,
+                    &db.protected_org_keys,
+                ) {
+                    Ok((keys, org_keys, rsa_private_key)) => {
+                        return unlock_success(
+                            state,
+                            keys,
+                            org_keys,
+                            rsa_private_key,
+                            account,
+                        )
+                        .await
+                    }
+                    Err(e) => {
+                        log::warn!("touch id key decryption failed: {e}; falling back to master password");
+                    }
+                }
+            }
+            rbw::touchid::AuthOutcome::Cancelled => {
+                return Err(anyhow::anyhow!(
+                    rbw::error::Error::TouchIdCancelled
+                ));
+            }
+            rbw::touchid::AuthOutcome::Fallback => {}
+        }
+
+        // Try YubiKey HMAC-secret unlock before prompting for the master
+        // password.
+        if account.unlock.yubikey {
+            match rbw::yubikey::load_store(server, &email) {
+                Ok(Some(store)) if !store.keys.is_empty() => {
+                    'yk: for entry in &store.keys {
+                        match rbw::yubikey::unlock_entry(
+                            &store.rp_id,
+                            entry,
+                            None,
+                        ) {
+                            Ok(master_keys) => {
+                                match rbw::actions::unlock_with_keys(
+                                    master_keys,
+                                    &protected_private_key,
+                                    &db.protected_org_keys,
+                                ) {
+                                    Ok((keys, org_keys, rsa_private_key)) => {
+                                        return unlock_success(
+                                            state,
+                                            keys,
+                                            org_keys,
+                                            rsa_private_key,
+                                            account,
+                                        )
+                                        .await
+                                    }
+                                    Err(e) => {
+                                        log::warn!("yubikey key decryption failed: {e}; falling back to master password");
+                                    }
+                                }
+                                break 'yk;
+                            }
+                            Err(rbw::error::Error::Fido2NoDevice) => {
+                                break 'yk;
+                            }
+                            Err(rbw::error::Error::Fido2Cancelled) => {
+                                return Err(anyhow::anyhow!(
+                                    rbw::error::Error::Fido2Cancelled
+                                ));
+                            }
+                            Err(e) => {
+                                log::warn!("yubikey unlock failed: {e}; trying next key");
+                            }
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    log::warn!("failed to load yubikey store: {e}; falling back to master password");
+                }
+            }
+        }
+
         if let Some(password) = password {
             // Password was passed through stdin
             match rbw::actions::unlock(
@@ -776,6 +863,18 @@ async fn unlock_state(
                 &db.protected_org_keys,
             ) {
                 Ok((keys, org_keys, rsa_private_key)) => {
+                    if account.unlock.touchid {
+                        if let Err(e) = rbw::touchid::store_key(
+                            &profile,
+                            server,
+                            &email,
+                            &keys,
+                        ) {
+                            log::warn!(
+                                "failed to store touch id key: {e}"
+                            );
+                        }
+                    }
                     return unlock_success(
                         state,
                         keys,
@@ -841,6 +940,18 @@ async fn unlock_state(
                 &db.protected_org_keys,
             ) {
                 Ok((keys, org_keys, rsa_private_key)) => {
+                    if account.unlock.touchid {
+                        if let Err(e) = rbw::touchid::store_key(
+                            &profile,
+                            server,
+                            &email,
+                            &keys,
+                        ) {
+                            log::warn!(
+                                "failed to store touch id key: {e}"
+                            );
+                        }
+                    }
                     unlock_success(
                         state,
                         keys,

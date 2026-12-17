@@ -56,6 +56,22 @@ pub struct UnlockConfig {
     // See `FileUnlock`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<FileUnlock>,
+    // macOS Touch ID: store vault keys in the macOS Keychain under a
+    // Touch ID–protected ACL. When enabled, `rbw unlock` will offer Touch ID
+    // before falling back to the master password.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub touchid: bool,
+    // YubiKey HMAC-secret local vault unlock: store a wrapped copy of the
+    // vault keys on disk, recoverable only with a registered YubiKey. When
+    // enabled, `rbw unlock` will offer the YubiKey before falling back to
+    // the master password.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub yubikey: bool,
+    // When `yubikey` is true, request user-verification (PIN or biometric)
+    // from the YubiKey during HMAC-secret operations. Defaults to false
+    // (presence-only).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub yubikey_uv: bool,
 }
 
 // Unattended unlock from files, e.g. systemd credentials: the master
