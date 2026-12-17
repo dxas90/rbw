@@ -1872,7 +1872,10 @@ pub async fn sync(
         ),
     ) = match rbw::actions::sync(&access_token, &refresh_token).await {
         Ok(v) => v,
-        Err(rbw::error::Error::SessionExpired) => {
+        Err(
+            e @ (rbw::error::Error::SessionExpired
+            | rbw::error::Error::RefreshTokenInvalid),
+        ) => {
             // The refresh token is dead and can't be recovered from, unlike
             // a merely-expired access token -- clear both so needs_login()
             // is true again and the next Login action actually
@@ -1881,7 +1884,7 @@ pub async fn sync(
             db.access_token = None;
             db.refresh_token = None;
             save_db(account, &db).await?;
-            return Err(rbw::error::Error::SessionExpired.into());
+            return Err(e.into());
         }
         Err(e) => {
             return Err(anyhow::Error::from(e)
