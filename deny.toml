@@ -86,7 +86,8 @@ skip = [
     { name = "p384", version = "0.13.1" },
     { name = "p521", version = "0.13.3" },
     # btleplug (macOS target of the hybrid library) uses the older objc2
-    # generation than arboard.
+    # generation than arboard and the macOS Touch ID deps.
+    { name = "block2", version = "0.5.1" },
     { name = "objc2", version = "0.5.3" },
     # png (through image) still uses the previous miniz_oxide.
     { name = "miniz_oxide", version = "0.8.9" },
@@ -177,6 +178,9 @@ skip = [
     { name = "hashbrown", version = "0.17.1" },
     { name = "foldhash", version = "0.1.5" },
     { name = "foldhash", version = "0.2.0" },
+    # ratatui and some other TUI/terminal deps use unicode-width 0.1; the
+    # rest of the tree has moved to 0.2.
+    { name = "unicode-width", version = "0.1.14" },
     # axum-server-mtls uses x509-parser, which still requires these older
     # versions; unrelated URL/clipboard dependencies use nom 8 and
     # synstructure 0.14.
