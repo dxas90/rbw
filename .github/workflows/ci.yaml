@@ -1,0 +1,345 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+  workflow_dispatch: {}
+env:
+  RUST_BACKTRACE: 1
+  SOURCE_DATE_EPOCH: 0
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev dbus
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo test --all-features
+      - name: Check native fingerprint protocol and cancellation
+        run: dbus-run-session -- env RBW_TEST_PRIVATE_DBUS=1 cargo test --lib --all-features desktop::protocol_tests::fingerprint_protocol_and_cleanup -- --ignored
+
+  test-musl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: sudo apt-get update && sudo apt-get install -y clang-18
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: TARGET_CC=clang-18 TARGET_AR=llvm-ar-18 cargo test --no-default-features --features clipboard --target x86_64-unknown-linux-musl
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      vaultwarden:
+        image: vaultwarden/server:latest
+        env:
+          SIGNUPS_ALLOWED: "true"
+          SHOW_PASSWORD_HINT: "false"
+          I_REALLY_WANT_VOLATILE_STORAGE: "true"
+          LOGIN_RATELIMIT_SECONDS: "1"
+          LOGIN_RATELIMIT_MAX_BURST: "1000"
+          ADMIN_RATELIMIT_SECONDS: "1"
+          ADMIN_RATELIMIT_MAX_BURST: "1000"
+        ports:
+          - 8000:80
+        options: >-
+          --health-cmd "curl -f http://localhost/alive || exit 1"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --workspace --bins --example e2e_register_account
+      - run: |
+          git clone --depth 1 --branch v1.14.0 https://github.com/bats-core/bats-core.git /tmp/bats-core
+          sudo /tmp/bats-core/install.sh /usr/local
+      - run: bats .github/e2e/e2e.bats </dev/null
+        env:
+          BATS_TEST_TIMEOUT: "300"
+          VAULTWARDEN_URL: http://localhost:8000
+
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - run: cargo install cargo-binstall --locked
+      - run: cargo binstall cargo-deny --no-confirm
+      - run: cargo deny --all-features check
+
+  advisory-exceptions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.15'
+      - run: python3 -m unittest discover -s tools -p test_advisory_exceptions.py
+      - run: python3 tools/check_advisory_exceptions.py
+
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
+      - id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo check --locked --all-targets --all-features
+
+  doc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: RUSTDOCFLAGS="-Dwarnings" cargo doc --no-deps --all-features
+      - run: cargo test --doc --all-features
+
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: cachix/install-nix-action@17c590f9f74e82cbf0ee6855f8b9e57d25f4cc18 # v32
+      - run: nix shell --inputs-from . nixpkgs#statix -c statix check
+      - run: nix shell --inputs-from . nixpkgs#deadnix -c deadnix --fail
+      - run: nix shell --inputs-from . nixpkgs#nixfmt-rfc-style -c nixfmt --check .
+
+  browser-extensions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check extension scripts
+        run: |
+          for script in browser/extension/*.js browser/browser-daemon/*.js
+          do
+            node --check "$script"
+          done
+      - name: Check browser extension behavior
+        run: node --test browser/tests/clipboard.mjs browser/tests/webauthn.mjs browser/tests/passkey-shim.mjs browser/tests/fill-targets.mjs browser/tests/error-detail.mjs browser/tests/top-layer.mjs browser/tests/inline-verification.mjs browser/tests/chooser-placement.mjs browser/tests/audit-sections.mjs browser/tests/i18n.mjs
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build unsigned browser packages
+        run: python3 browser/build.py
+      - name: Lint browser extension (npm)
+        run: cd browser && npm ci && npm run lint
+      - name: Lint browser extension (web-ext)
+        run: npx --yes web-ext@10 lint --source-dir browser/dist/firefox --warnings-as-errors
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: browser-extensions-unsigned
+          path: |
+            browser/dist/rbw-firefox.zip
+            browser/dist/rbw-chromium.zip
+          if-no-files-found: error
+
+  build-linux-amd64:
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --all-targets --all-features
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rbw-x86_64-unknown-linux-gnu-debug
+          path: |
+            target/debug/rbw
+            target/debug/rbw-agent
+            target/debug/rbw-browser
+          if-no-files-found: error
+
+  build-musl:
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: sudo apt-get update && sudo apt-get install -y clang-18
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: TARGET_CC=clang-18 TARGET_AR=llvm-ar-18 cargo build --all-targets --no-default-features --features clipboard --target x86_64-unknown-linux-musl
+
+  build-linux-arm64:
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo install cross --locked
+      - run: cross build --workspace --bins --no-default-features --features clipboard --target aarch64-unknown-linux-gnu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rbw-aarch64-unknown-linux-gnu-debug
+          path: |
+            target/aarch64-unknown-linux-gnu/debug/rbw
+            target/aarch64-unknown-linux-gnu/debug/rbw-agent
+            target/aarch64-unknown-linux-gnu/debug/rbw-browser
+          if-no-files-found: error
+
+  build-darwin-arm64:
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Download macOS SDK
+        run: |
+          curl -LO https://github.com/phracker/MacOSX-SDKs/releases/download/11.3/MacOSX11.3.sdk.tar.xz
+          sudo tar -C /opt -xf MacOSX11.3.sdk.tar.xz
+          echo "SDKROOT=/opt/MacOSX11.3.sdk" >> "$GITHUB_ENV"
+      - run: pip install ziglang
+      - run: cargo install cargo-zigbuild --locked
+      - run: cargo zigbuild --workspace --bins --no-default-features --features clipboard --target aarch64-apple-darwin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rbw-aarch64-apple-darwin-debug
+          path: |
+            target/aarch64-apple-darwin/debug/rbw
+            target/aarch64-apple-darwin/debug/rbw-agent
+          if-no-files-found: error
+
+  docker:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-qemu-action@29109295f81b9fbaaf76ef63e36e55a3eea6064b # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@902fa8ec7d6ecf6c36df5d2f69fb017e21ee19ec # v5
+        with:
+          images: ghcr.io/dxas90/rbw
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - uses: actions/attest-build-provenance@2b08b7a579c24de0d02ed1e8469f8b8d57cb4cfb # v2
+        with:
+          subject-name: ghcr.io/dxas90/rbw
+          subject-digest: ${{ steps.push.outputs.digest }}
+
+  rbw-auto:
+    needs: docker
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: ./auto
+          file: ./auto/Dockerfile
+          build-args: |
+            RBW_IMAGE=ghcr.io/dxas90/rbw:sha-${{ github.sha }}
+          push: true
+          tags: ghcr.io/dxas90/rbw-auto:sha-${{ github.sha }}
+      - name: Publish latest if the rbw latest image still matches
+        run: |
+          latest_digest=$(docker buildx imagetools inspect ghcr.io/dxas90/rbw:latest --format '{{json .Manifest}}' | jq -r .digest)
+          source_digest=$(docker buildx imagetools inspect "ghcr.io/dxas90/rbw:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r .digest)
+          if [[ -n "$latest_digest" && "$latest_digest" == "$source_digest" ]]
+          then
+            docker buildx imagetools create \
+              --tag ghcr.io/dxas90/rbw-auto:latest \
+              "ghcr.io/dxas90/rbw-auto:sha-$GITHUB_SHA"
+          else
+            echo "Skipping latest: rbw:latest is not this commit's image"
+          fi
+      - name: Publish the release version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          docker buildx imagetools create \
+            --tag "ghcr.io/dxas90/rbw-auto:${GITHUB_REF_NAME#v}" \
+            "ghcr.io/dxas90/rbw-auto:sha-$GITHUB_SHA"
