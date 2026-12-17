@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev dbus
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev dbus
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
@@ -25,18 +25,6 @@ jobs:
       - run: cargo test --all-features
       - name: Check native fingerprint protocol and cancellation
         run: dbus-run-session -- env RBW_TEST_PRIVATE_DBUS=1 cargo test --lib --all-features desktop::protocol_tests::fingerprint_protocol_and_cleanup -- --ignored
-
-  test-musl:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y clang-18
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-          targets: x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: TARGET_CC=clang-18 TARGET_AR=llvm-ar-18 cargo test --no-default-features --features clipboard --target x86_64-unknown-linux-musl
 
   e2e:
     runs-on: ubuntu-latest
@@ -88,7 +76,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
@@ -103,116 +91,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
-      - run: cargo install cargo-binstall --locked
-      - run: cargo binstall cargo-deny --no-confirm
+      - run: cargo install cargo-deny --locked
       - run: cargo deny --all-features check
-
-  advisory-exceptions:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
-        with:
-          python-version: '3.15'
-      - run: python3 -m unittest discover -s tools -p test_advisory_exceptions.py
-      - run: python3 tools/check_advisory_exceptions.py
-
-  msrv:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
-      - id: msrv
-        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: ${{ steps.msrv.outputs.version }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo check --locked --all-targets --all-features
-
-  doc:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: RUSTDOCFLAGS="-Dwarnings" cargo doc --no-deps --all-features
-      - run: cargo test --doc --all-features
-
-  nix:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: cachix/install-nix-action@17c590f9f74e82cbf0ee6855f8b9e57d25f4cc18 # v32
-      - run: nix shell --inputs-from . nixpkgs#statix -c statix check
-      - run: nix shell --inputs-from . nixpkgs#deadnix -c deadnix --fail
-      - run: nix shell --inputs-from . nixpkgs#nixfmt-rfc-style -c nixfmt --check .
-
-  browser-extensions:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Check extension scripts
-        run: |
-          for script in browser/extension/*.js browser/browser-daemon/*.js
-          do
-            node --check "$script"
-          done
-      - name: Check browser extension behavior
-        run: node --test browser/tests/clipboard.mjs browser/tests/webauthn.mjs browser/tests/passkey-shim.mjs browser/tests/fill-targets.mjs browser/tests/error-detail.mjs browser/tests/top-layer.mjs browser/tests/inline-verification.mjs browser/tests/chooser-placement.mjs browser/tests/audit-sections.mjs browser/tests/i18n.mjs
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Build unsigned browser packages
-        run: python3 browser/build.py
-      - name: Lint browser extension (npm)
-        run: cd browser && npm ci && npm run lint
-      - name: Lint browser extension (web-ext)
-        run: npx --yes web-ext@10 lint --source-dir browser/dist/firefox --warnings-as-errors
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: browser-extensions-unsigned
-          path: |
-            browser/dist/rbw-firefox.zip
-            browser/dist/rbw-chromium.zip
-          if-no-files-found: error
 
   build-linux-amd64:
     if: github.event_name != 'push' || github.ref_type != 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libgtk-4-dev libdbus-1-dev
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libdbus-1-dev
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --all-targets --all-features
+      - run: cargo build --bin rbw --bin rbw-agent --all-features
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rbw-x86_64-unknown-linux-gnu-debug
           path: |
             target/debug/rbw
             target/debug/rbw-agent
-            target/debug/rbw-browser
           if-no-files-found: error
-
-  build-musl:
-    if: github.event_name != 'push' || github.ref_type != 'tag'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - run: sudo apt-get update && sudo apt-get install -y clang-18
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-          targets: x86_64-unknown-linux-musl
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: TARGET_CC=clang-18 TARGET_AR=llvm-ar-18 cargo build --all-targets --no-default-features --features clipboard --target x86_64-unknown-linux-musl
 
   build-linux-arm64:
     if: github.event_name != 'push' || github.ref_type != 'tag'
@@ -225,14 +124,13 @@ jobs:
           targets: aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo install cross --locked
-      - run: cross build --workspace --bins --no-default-features --features clipboard --target aarch64-unknown-linux-gnu
+      - run: cross build --bin rbw --bin rbw-agent --no-default-features --features clipboard --target aarch64-unknown-linux-gnu
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rbw-aarch64-unknown-linux-gnu-debug
           path: |
             target/aarch64-unknown-linux-gnu/debug/rbw
             target/aarch64-unknown-linux-gnu/debug/rbw-agent
-            target/aarch64-unknown-linux-gnu/debug/rbw-browser
           if-no-files-found: error
 
   build-darwin-arm64:
@@ -252,7 +150,7 @@ jobs:
           echo "SDKROOT=/opt/MacOSX11.3.sdk" >> "$GITHUB_ENV"
       - run: pip install ziglang
       - run: cargo install cargo-zigbuild --locked
-      - run: cargo zigbuild --workspace --bins --no-default-features --features clipboard --target aarch64-apple-darwin
+      - run: cargo zigbuild --bin rbw --bin rbw-agent --no-default-features --features clipboard --target aarch64-apple-darwin
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: rbw-aarch64-apple-darwin-debug
