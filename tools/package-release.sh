@@ -27,13 +27,9 @@ then
   }
 elif [[ "$target" == "aarch64-unknown-linux-gnu" ]]
 then
-  # Cross-compiled arm64 binary; run via QEMU with the cross sysroot.
-  # Set QEMU_LD_PREFIX=/usr/aarch64-linux-gnu before calling this script.
-  run_bin() {
-    local qemu
-    qemu="$(command -v qemu-aarch64-static || command -v qemu-aarch64)"
-    "$qemu" "$bin" "$@"
-  }
+  # Shell completions are arch-independent; use the native host binary built
+  # alongside the cross binary so we don't need QEMU or a full arm64 sysroot.
+  run_bin() { "target/release/rbw" "$@"; }
 else
   run_bin() { "./$bin" "$@"; }
 fi
