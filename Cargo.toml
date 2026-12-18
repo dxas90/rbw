@@ -148,6 +148,12 @@ yubikey-unlock = ["dep:ctap-hid-fido2"]
 clipboard = ["arboard"]
 hybrid-passkey = ["dep:async-trait", "dep:bluer", "dep:image", "dep:libdbus-sys", "dep:linuxvideo", "dep:rxing", "dep:webauthn-authenticator-rs", "dep:webauthn-rs-proto"]
 
+[profile.release]
+strip = true
+lto = true
+opt-level = "z"
+codegen-units = 1
+
 [lints.clippy]
 cargo = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
