@@ -146,7 +146,6 @@ default = ["clipboard", "hybrid-passkey"]
 fido2 = ["dep:authenticator"]
 yubikey-unlock = ["dep:ctap-hid-fido2"]
 clipboard = ["arboard"]
-gtk-ui = []
 hybrid-passkey = ["dep:async-trait", "dep:bluer", "dep:image", "dep:libdbus-sys", "dep:linuxvideo", "dep:rxing", "dep:webauthn-authenticator-rs", "dep:webauthn-rs-proto"]
 
 [lints.clippy]

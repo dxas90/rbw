@@ -1,8 +1,7 @@
 //! rbw-unlockd: holds native unlock credentials for `broker` enrollments
 //! and only releases one after fprintd verifies a finger of the user who
-//! asks. It runs as root (see `nix/nixos-module.nix`), so the credentials
-//! are out of reach of programs running as that user; see `rbw::unlockd`
-//! for the protocol.
+//! asks. It runs as root, so the credentials are out of reach of programs
+//! running as that user; see `rbw::unlockd` for the protocol.
 
 #[cfg(target_os = "linux")]
 mod server;

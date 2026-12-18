@@ -4,14 +4,14 @@
 // under a running agent (an upgrade, or someone replacing them).
 //
 // At start the agent notes the files of its own installation: every `rbw*`
-// (and Nix wrapper `.rbw*`) file next to its own binary, with device, inode,
+// file next to its own binary, with device, inode,
 // size and modification time. It locks when
 //
 // - one of those files changes or disappears (checked every few seconds), or
-// - a client that is an rbw binary (`rbw`, `rbw-browser`, `rbw-agent`, ...)
-//   talks to it from another directory (another build: on NixOS an upgrade
+// - a client that is an rbw binary (`rbw`, `rbw-agent`, ...)
+//   talks to it from another directory (another build: an upgrade
 //   leaves the running agent's own files alone and puts the new rbw in a new
-//   store path) or from a file that changed since it was noted.
+//   path) or from a file that changed since it was noted.
 //
 // After a lock the new state becomes the baseline, so the agent locks once per
 // change, not after every unlock. Other programs on the socket are not

@@ -9,9 +9,6 @@ configuration as the CLI.
 claude mcp add rbw -- rbw mcp
 ```
 
-With Home Manager, `programs.rbw.mcp.enable = true;` registers it
-as `programs.mcp.servers.rbw` (see [Nix](nix.md)).
-
 ## Policy-only remote API mode
 
 To let an MCP client read fields through an rbw-managed remote API, start a

@@ -31,8 +31,3 @@ gh attestation verify rbw-<version>-<target>.tar.gz --repo pschmitt/rbw
 
 The attestation establishes how GitHub built the published archive; it does
 not replace independently rebuilding the archive and comparing its checksum.
-
-## Nix and Home Manager
-
-The flake provides rbw, the browser extension and native messaging host, an
-overlay and a Home Manager module. See [nix.md](nix.md).

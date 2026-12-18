@@ -213,15 +213,6 @@ rbw config set features.passkeySkipPasswordField false
 rbw config unset features.passkeySkipPasswordField
 ```
 
-In Home Manager the same block lives under `programs.rbw.settings.features`:
-
-```nix
-programs.rbw.settings.features = {
-  passkeySkipPasswordField = false;
-  keyguardCompat.enabled = false;
-};
-```
-
 The browser extension's native host reads changes within a few seconds; the
 other commands read the config each time they run.
 

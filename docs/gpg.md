@@ -47,30 +47,6 @@ account are used.
 Three pieces: pcscd with the vpcd reader (system), the cards in rbw-agent,
 and scdaemon reading cards through pcscd.
 
-### NixOS and Home Manager
-
-In the NixOS configuration, with rbw's flake as the input `rbw`:
-
-```nix
-imports = [ inputs.rbw.nixosModules.gpg-card ];
-programs.rbw.gpgCard.enable = true;
-```
-
-This enables pcscd with one vpcd reader (two cards) on 127.0.0.1, from
-port 35963. `programs.rbw.gpgCard.cards` gives more (two per reader).
-
-In Home Manager:
-
-```nix
-programs.rbw.gpgCard.enable = true;
-```
-
-This sets `gpgCard.enable` in rbw's config and `disable-ccid` in
-`programs.gpg.scdaemonSettings`, so that scdaemon reads every card through
-pcscd. `programs.gpg` and `services.gpg-agent` stay as they are.
-
-### Elsewhere
-
 1. Install pcscd and vsmartcard's vpcd, and give pcscd a reader that
    connects to rbw-agent, in `/etc/reader.conf.d/rbw` (the address makes
    vpcd connect to rbw-agent instead of opening a port of its own):

@@ -1,7 +1,5 @@
 //! Unlock UI: only public status and a constant mask reach render buffers.
 //! Password input has no Debug implementation and is kept in locked memory.
-#[cfg(all(target_os = "linux", feature = "gtk-ui"))]
-mod gtk;
 mod placeholder;
 mod terminal;
 mod tui;
@@ -94,22 +92,9 @@ pub fn announce_passkey(request: PasskeyRequest) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(request);
 }
 
-#[cfg(all(target_os = "linux", feature = "gtk-ui"))]
-fn take_passkey() -> Option<PasskeyRequest> {
-    PASSKEY_REQUEST
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take()
-}
-
-#[cfg(all(target_os = "linux", feature = "gtk-ui"))]
-pub use gtk::Preview;
-
 /// Without GTK there is no preview window; it can never be opened.
-#[cfg(not(all(target_os = "linux", feature = "gtk-ui")))]
 pub struct Preview(std::convert::Infallible);
 
-#[cfg(not(all(target_os = "linux", feature = "gtk-ui")))]
 impl Preview {
     pub fn open(_hint: &str) -> anyhow::Result<Self> {
         anyhow::bail!("a camera preview needs the gtk-ui feature")
@@ -169,15 +154,6 @@ pub fn choose(
     // Only the GTK window times out.
     let _ = timeout_seconds;
     match mode {
-        #[cfg(all(target_os = "linux", feature = "gtk-ui"))]
-        crate::config::UnlockUi::Gtk => {
-            let timeout = if timeout_seconds == 0 {
-                Duration::from_hours(24)
-            } else {
-                Duration::from_secs(timeout_seconds)
-            };
-            gtk::choose(heading, choices, timeout)
-        }
         crate::config::UnlockUi::Terminal | crate::config::UnlockUi::Tui
             if tui::hosted() =>
         {
@@ -505,10 +481,6 @@ pub async fn setup(
         crate::config::UnlockUi::Terminal | crate::config::UnlockUi::Tui => {
             terminal::setup(options.no_echo, hint, deadline).await
         }
-        #[cfg(all(target_os = "linux", feature = "gtk-ui"))]
-        crate::config::UnlockUi::Gtk => {
-            gtk::setup(options.no_echo, hint, deadline).await
-        }
         _ => anyhow::bail!("unsupported setup interface"),
     }
 }
@@ -575,11 +547,6 @@ pub fn resolve(
     let mode = if mode == UnlockUi::Auto {
         if std::io::stdin().is_terminal() {
             UnlockUi::Terminal
-        } else if cfg!(all(target_os = "linux", feature = "gtk-ui"))
-            && (std::env::var_os("WAYLAND_DISPLAY").is_some()
-                || std::env::var_os("DISPLAY").is_some())
-        {
-            UnlockUi::Gtk
         } else {
             UnlockUi::Pinentry
         }
@@ -590,12 +557,8 @@ pub fn resolve(
     } else {
         mode
     };
-    if mode == UnlockUi::Gtk
-        && !cfg!(all(target_os = "linux", feature = "gtk-ui"))
-    {
-        anyhow::bail!(
-            "GTK unlock requires an rbw build with the gtk-ui feature"
-        );
+    if mode == UnlockUi::Gtk {
+        anyhow::bail!("GTK unlock is not available in this build");
     }
     Ok(mode)
 }
@@ -719,11 +682,6 @@ async fn run_prompt(
     let frontend: anyhow::Result<Box<dyn Frontend>> = match options.mode {
         crate::config::UnlockUi::Terminal | crate::config::UnlockUi::Tui => {
             terminal::TerminalDialog::new(options.no_echo)
-                .map(|dialog| -> Box<dyn Frontend> { Box::new(dialog) })
-        }
-        #[cfg(all(target_os = "linux", feature = "gtk-ui"))]
-        crate::config::UnlockUi::Gtk => {
-            gtk::GtkDialog::new(options.no_echo, server_auth, false)
                 .map(|dialog| -> Box<dyn Frontend> { Box::new(dialog) })
         }
         _ => Err(anyhow::anyhow!("unsupported custom unlock interface")),
@@ -887,7 +845,6 @@ mod tests {
         }
         assert!(serde_yaml::from_str::<crate::config::UnlockUi>("unknown")
             .is_err());
-        #[cfg(not(feature = "gtk-ui"))]
         assert!(resolve(crate::config::UnlockUi::Gtk).is_err());
     }
 

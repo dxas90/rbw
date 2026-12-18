@@ -62,16 +62,6 @@ rbw security unlock enroll --broker --secure-boot
 rbw security unlock enroll --fingerprint --store tpm2
 ```
 
-On NixOS, enable the broker with the flake's module (it also enables
-fprintd and the TPM):
-
-```nix
-{
-  imports = [ rbw.nixosModules.default ];
-  services.rbw-unlockd.enable = true;
-}
-```
-
 Even with the broker, a program running as you can still ask for an unlock
 and hope you touch the reader at that moment, and once the vault is unlocked
 it can talk to rbw-agent like any other client. Built-in laptop readers only
@@ -88,14 +78,10 @@ Normal unlock uses the integrated terminal dialog when standard input is a
 terminal. It displays password entry and live fingerprint status together;
 either method can unlock the account. No fingerprint output is printed over
 the dialog. Terminals smaller than 40×27 get a compact layout without the
-card and artwork; below 16×4 input pauses until the window grows. The
-optional `gtk-ui` build feature adds a native GTK4 window, with the same authentication and cancellation behavior. The Nix flake exports
-`rbw-gtk` for that build; the default package has no GTK dependency.
+card and artwork; below 16×4 input pauses until the window grows.
 
 ```shell
 rbw unlock --ui terminal
-rbw unlock --ui gtk
-rbw config set unlockUi gtk
 # Restore automatic selection:
 rbw config unset unlockUi
 # Optional: show no password input feedback (off by default):
@@ -116,11 +102,10 @@ rbw unlock --pinentry
 rbw unlock --force
 ```
 
-`unlockUi` accepts `auto` (default), `terminal`, `gtk`, and `pinentry` and is
+`unlockUi` accepts `auto` (default), `terminal`, and `pinentry` and is
 also available in Home Manager's declarative settings. Automatic selection
-uses GTK when there is no terminal and a display is available in a GTK-enabled
-build; otherwise it uses pinentry. Explicit GTK selection fails clearly when
-GTK support is absent. `--ui pinentry` keeps the concurrent fingerprint method;
+uses pinentry when there is no terminal. Explicit GTK selection fails clearly.
+`--ui pinentry` keeps the concurrent fingerprint method;
 `--pinentry` bypasses automatic providers. `--stdin` still supplies an explicit
 password. Initial login without a cached vault uses the agent's pinentry flow.
 Keyring enrollment without fingerprint confirmation retains direct keyring
