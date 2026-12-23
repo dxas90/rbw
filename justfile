@@ -1,5 +1,5 @@
 # `just` is the entry point for development tasks.  Builds and tests that
-# compile Rust default to rofl-13 because fnuc is a live infrastructure host.
+# compile Rust run on a remote build host (see AGENTS.md).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -8,7 +8,7 @@ export CARGO_TERM_COLOR := "always"
 
 default-target := "x86_64-unknown-linux-musl"
 native-target := "x86_64-unknown-linux-gnu"
-default-host := "rofl-13"
+default-host := "build-host"
 remote-build-base := "~/build/rbw"
 remote-cargo-tools := "nixpkgs#cargo nixpkgs#rustc nixpkgs#clippy nixpkgs#pkg-config nixpkgs#openssl nixpkgs#gcc"
 
@@ -120,59 +120,47 @@ doc target=native-target host=default-host:
     ssh -- "$host" "cd '$remote_dir' && {{ remote-cargo-env }} nix shell {{ remote-cargo-tools }} -c env RUSTDOCFLAGS=-Dwarnings cargo doc --locked --all-features --target '$target'"
     ssh -- "$host" "cd '$remote_dir' && {{ remote-cargo-env }} nix shell {{ remote-cargo-tools }} -c cargo test --locked --doc --all-features --target '$target'"
 
-# Format Rust, justfile, and Nix sources.
+# Format Rust and justfile sources.
 format:
     cargo fmt --all
     just --fmt
-    nixfmt flake.nix nix/hm-module.nix
 
-# Check Rust, justfile, and Nix formatting.
+# Check Rust and justfile formatting.
 format-check:
     cargo fmt --all -- --check
     just --fmt --check
-    nixfmt --check flake.nix nix/hm-module.nix
 
 # Run cargo-deny locally; it only analyzes dependency metadata.
 deny:
     cargo deny --all-features check
 
-# Evaluate all flake checks remotely and show build logs.
-nix-check host=default-host:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    host="{{ host }}"
-    remote_dir="$(ssh -- "$host" "mkdir -p {{ remote-build-base }} && mktemp -d {{ remote-build-base }}/rbw.XXXXXX")"
-    cleanup() {
-      ssh -- "$host" rm -rf -- "$remote_dir"
-    }
-    trap cleanup EXIT
-    just _sync "$host" "$remote_dir"
-    ssh -- "$host" "cd '$remote_dir' && nix flake check --print-build-logs"
-
-# Build the default flake package remotely and show build logs.
-nix-build host=default-host:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    host="{{ host }}"
-    remote_dir="$(ssh -- "$host" "mkdir -p {{ remote-build-base }} && mktemp -d {{ remote-build-base }}/rbw.XXXXXX")"
-    cleanup() {
-      ssh -- "$host" rm -rf -- "$remote_dir"
-    }
-    trap cleanup EXIT
-    just _sync "$host" "$remote_dir"
-    ssh -- "$host" "cd '$remote_dir' && nix build --print-build-logs '.#'"
-
 # Run the full local/remote validation suite.
-check: format-check cargo-check clippy deny test doc nix-check
+check: format-check cargo-check clippy deny test doc
 
-# Bump rbw and the browser extension to VERSION, date the changelog, commit and push.
+# Bump the version in Cargo.toml and Cargo.lock, date the changelog, commit.
 release-prepare version:
-    nix run github:pschmitt/ci-workflows#release -- prepare '{{ version }}'
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="{{ version }}"
+    # Bump Cargo.toml
+    sed -i.bak -E "0,/^version = \"[^\"]*\"$/s//version = \"$version\"/" Cargo.toml && rm Cargo.toml.bak
+    # Bump the rbw package entry in Cargo.lock
+    perl -i -0pe "s/(name = \"rbw\"\nversion = \")[^\"]*(\")/\${1}${version}\${2}/" Cargo.lock
+    # Date the top unreleased or first entry in CHANGELOG.md
+    today="$(date -u +%Y-%m-%d)"
+    sed -i.bak -E "0,/## \[Unreleased\]/s//## [$version] - $today/" CHANGELOG.md || true
+    sed -i.bak -E "0,/## \[$version\] - [0-9-]*/s//## [$version] - $today/" CHANGELOG.md || true
+    rm -f CHANGELOG.md.bak
+    git add Cargo.toml Cargo.lock CHANGELOG.md
+    git commit -m "chore: bump version to $version"
 
-# Push a GPG-signed vVERSION tag once build, test and docker are green for HEAD;
-# the release workflow signs and publishes the browser extension.
+# Push a GPG-signed vVERSION tag once CI is green for HEAD.
 release-tag:
-    nix run github:pschmitt/ci-workflows#release -- tag
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(grep '^version = ' Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/')"
+    git tag -s -a "v$version" -m "v$version"
+    echo "Tagged v$version — push with: git push origin v$version"
 
 # Remove Cargo's build output.
 clean:

@@ -2,159 +2,102 @@
 
 ## Private infrastructure details
 
-Do not include private hostnames, device identifiers, network addresses or topology here. Use placeholders and consult the private `brkn-infra` skill for specific host or device details.
+Do not include private hostnames, device identifiers, network addresses or
+topology here. Use placeholders and consult the private `brkn-infra` skill
+for specific host or device details.
 
 
 ## Build/test
 
 Don't run `cargo build`/`test`/`clippy` on the machine the agent runs on (it
-may host live infra; see the `brkn-infra` skill). Do it on an ad-hoc `rworker` (see the `rworker` skill) or a build host instead: `rsync -az --delete
---exclude target --exclude .git ./ <host>:~/build/rbw/`, then `nix shell
-nixpkgs#cargo nixpkgs#rustc nixpkgs#clippy nixpkgs#pkg-config
-nixpkgs#openssl nixpkgs#gcc -c cargo <build|test|clippy>`. Run `cargo fmt
---all` before committing.
+may host live infra; see the `brkn-infra` skill). Do it on an ad-hoc `rworker`
+(see the `rworker` skill) or a build host instead:
+
+```sh
+rsync -az --delete --exclude target --exclude .git ./ <host>:~/build/rbw/
+nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#clippy nixpkgs#pkg-config \
+  nixpkgs#openssl nixpkgs#gcc -c cargo <build|test|clippy>
+```
+
+Run `cargo fmt --all` before committing.
+
 
 ## Post-push CI follow-up
 
-After every push, follow GitHub Actions for the exact pushed commit through to
-completion. Inspect failing jobs, fix problems within the task's scope, push
-the correction, and follow the new runs again. Do not stop at a successful
-push or infer success from local checks, an older commit, or a few passing jobs.
-If CI cannot finish because of an external blocker, report the specific blocker
-and leave release and deployment actions pending.
+After every push, follow GitHub Actions for the exact pushed commit through
+to completion. Inspect failing jobs, fix problems within the task's scope,
+push the correction, and follow the new runs again. Do not stop at a
+successful push or infer success from local checks, an older commit, or a
+few passing jobs. If CI cannot finish because of an external blocker, report
+the specific blocker and leave release and deployment actions pending.
 
-## Browser extension and its other front ends
-
-The browser extension (`browser/extension/`) is the source of truth for how
-the vault looks and behaves. Its other front ends (today browser-daemon's
-live-view bundle in `browser/browser-daemon/`, and any future one) must reuse
-the extension's own files, never a copy or a reimplementation: load the same
-CSS, scripts and images (add them to `SHARED` in `browser/build.py`), and when
-code only lives in `background.js` or another extension-only file, move it
-into a shared script that both load (as `toolbar-icon.js` does for the toolbar
-crab's pictures: locked, sync, hop). Generated copies of assets (a recolored
-icon saved as a PNG, a pasted algorithm) are drift waiting to happen. A new
-front-end feature starts by asking what the extension already has for it. If
-the host needs something the bundle protocol lacks, extend the protocol
-rather than fork the logic. The bundle's files are listed twice: `SHARED` in
-`browser/build.py` and the fileset of `browser-daemon-extension` in
-`nix/browser.nix`; keep them in step, or the flake check fails on a missing file.
 
 ## Unattended jobs (`services.rbw`, rbw-auto image)
 
-Scheduled backups and mirrors (documented in `docs/auto.md`) are rbw
-itself: `rbw backup`, `rbw mirror --config` and `unlock.files` credentials.
-The NixOS module is `nix/services-module.nix` (exported as
-`nixosModules.auto`); the container image is `auto/Dockerfile`, which has no
-wrapper scripts. Don't add scripts back: put job logic into rbw. The image
-carries rbw's version; the `rbw-auto` job of the `docker` workflow builds it
-after the rbw image, and a release tag also publishes it as
-`rbw-auto:X.Y.Z`. Never rename the
-module's default users or state directories (`rbw-backup`, `rbw-mirror`,
-`/var/lib/rbw-*`): deployed hosts keep their state (device ids, caches)
-there. They replaced rbw-auto's `bw-backup`/`bw-sync` on 2026-11-12.
+Scheduled backups and mirrors (documented in `docs/auto.md`) run rbw itself:
+`rbw backup`, `rbw mirror --config`, and `unlock.files` credentials.
+
+The NixOS module is in `nix/services-module.nix` (exported as
+`nixosModules.auto`); the container image is built from `auto/Dockerfile`.
+Don't add wrapper scripts — put job logic into rbw itself. The image carries
+rbw's version. Never rename the module's default users or state directories
+(`rbw-backup`, `rbw-mirror`, `/var/lib/rbw-*`): deployed hosts keep their
+state (device IDs, caches) there.
+
 
 ## Agent protocol
 
-A client (`rbw`, `rbw-browser`) works with an `rbw-agent` of the same
-major and the same or a newer minor (`rbw::protocol::compatible`), so an
-agent that outlived an upgrade keeps serving clients and browser hosts still
-running the previous release. That only holds while the protocol
-(`src/protocol.rs`: actions, responses, their fields) grows additively
-within a major:
+A client (`rbw`, `rbw-browser`) works with an `rbw-agent` of the same major
+and the same or a newer minor (`rbw::protocol::compatible`), so an agent that
+outlived an upgrade keeps serving clients running the previous release. That
+only holds while the protocol (`src/protocol.rs`: actions, responses, their
+fields) grows additively within a major:
 
 - A protocol change needs at least a minor version bump, never a patch.
-- Within a major, only add: new actions, new responses (sent only in reply
-  to new actions), new fields as `Option` or `#[serde(default)]`. Never
-  remove, rename or change the meaning or type of an existing one; that
-  needs a major bump.
-- When a minor changes the protocol, add `tests/protocol/X.Y.json` with
-  what it sends and receives (never edit a released one);
+- Within a major, only add: new actions, new responses (sent only in reply to
+  new actions), new fields as `Option` or `#[serde(default)]`. Never remove,
+  rename, or change the meaning or type of an existing one; that needs a major
+  bump.
+- When a minor changes the protocol, add `tests/protocol/X.Y.json` with what
+  it sends and receives (never edit a released one);
   `test_protocol_fixtures` keeps every earlier file working.
+
 
 ## Deploy
 
-Never release a version with failing CI. Before publishing a version tag or
-release, updating the consumer's flake pin, or deploying that version, verify
-that every release CI workflow (`build`, `fmt`, `clippy`, `deny`, `test`, and `e2e`) has completed
-successfully for the exact commit being released. Pending, running, cancelled,
-or missing checks do not count as green. A version-bump commit may be pushed
-to trigger CI. Fix failures and wait for green checks before releasing it.
+Never release a version with failing CI. Before tagging a release, verify
+that every CI job (`build`, `fmt`, `clippy`, `deny`, `test`, `e2e`) has
+completed successfully for the exact commit being released. Pending, running,
+cancelled, or missing checks do not count as green. A version-bump commit may
+be pushed to trigger CI. Fix failures and wait for green checks before
+releasing.
 
-Before every release, try to land the open dependency PRs (Renovate,
-Dependabot): `gh pr list`, merge those whose checks are green (Renovate
-rebases the ones that conflict; wait for it), and let CI finish on the
-resulting `main` before tagging. Leave out PRs with failing checks or major
-bumps that need real work, and say which.
+Before every release, try to land open dependency PRs (Renovate): `gh pr
+list`, merge those whose checks are green, let CI finish on the resulting
+`main` before tagging. Leave out PRs with failing checks or major bumps that
+need real work, and say which.
 
-The browser extension shares rbw's version (from `Cargo.toml`). Release with
-`just release-prepare X.Y.Z`, then `just release-tag` (they run
-`nix run github:pschmitt/ci-workflows#release`); the tag must be GPG-signed, so unlock GPG first. The
-tag's release workflow signs the extension (AMO, CRX), publishes it,
-and commits the hashes of the signed packages (`browser/packages/metadata.json`;
-the packages themselves are only release assets) to `main`. Signing, pinning
-and the pin check come from the reusable workflows in `pschmitt/ci-workflows`,
-shared with browser-daemon and bruvtab, and so does the release script, which
-runs from there (never add a copy back). Any extension source change needs a new
-version, because AMO signs each version only once.
+Release with `just release-prepare X.Y.Z` (bumps `Cargo.toml`, `Cargo.lock`,
+and `CHANGELOG.md`, commits), then push `main` to trigger CI. Once all jobs
+are green, run `just release-tag` to create a GPG-signed `vX.Y.Z` tag and
+push it. The tag triggers the release workflow, which builds binaries and
+publishes the GitHub release.
 
-This repo is consumed by `nixos-config` (flake input `rbw`, following
-`main`). After a release's workflow has finished (the pin commit has landed on
-`main`): bump the lock (`nix flake lock --update-input rbw` in
-`nixos-config.git`; run it locally, there is no need for an `rworker`, since
-a lock update puts no real load on the machine), then deploy to the hosts that run rbw (`just deploy <host>`; the
-`brkn-infra` skill lists them and their roles). `rbw`/`rbw-agent` on
-a deployed host's `$PATH` resolve to the last-deployed Nix store path, not a local
-`target/debug`; the deploy's `home-manager-pschmitt.service` restart picks
-up a new rbw build automatically, but re-run `rbw stop-agent` if a stale
-agent process seems to survive it. Commit the `nixos-config` flake.lock
-bump and push it, then deploy.
+After the release workflow finishes: bump the flake pin in `nixos-config`
+(`nix flake lock --update-input rbw`), deploy to the hosts that run rbw
+(consult the `brkn-infra` skill for host names and roles), then commit and
+push the lock bump.
 
-`browser-daemon` (`<private-checkout>`) has its
-own `rbw` flake input (rbw's `main`, for its live view's vault extension).
-After each release, bump it to the same pin commit: `nix flake lock
---override-input rbw github:pschmitt/rbw/<pin commit>`, then set
-`.nodes.rbw.original` in its flake.lock back to
-`{"owner":"pschmitt","repo":"rbw","type":"github"}` (`nix flake lock` must
-then change nothing), commit and push. In `nixos-config`, browser-daemon
-and rbw-auto follow its own `rbw` input (`rbw.follows = "rbw"`), so there
-is only ever one rbw there.
-
-`hrworks` (`pschmitt/homeassistant-hrworks`: a CLI and a Home Assistant
-integration) uses rbw but pins no rbw version, so a release needs no bump
-there: its Nix package takes `rbw` from `$PATH`, and `nixos-config` makes its
-`browser-daemon` input (the only way it locks an rbw) follow ours. What a
-release can break are these two interfaces, so check
-`git diff vPREVIOUS..HEAD` for them before tagging:
-
-- the CLI runs `rbw get -e ENTRY --raw` and reads `data.username`,
-  `data.password`, `data.totp` (under `data`) and the custom `fields`
-  (`name`, `value`);
-- its integration imports `async_get_field(hass, entry_id, item_id, field)`
-  (result `value`; fields `username`, `password`, `totp`) and
-  `async_list_items(hass, entry_id)` (`id`, `name`) from
-  `custom_components.rbw`, and offers an `integration` picker for the `rbw`
-  domain.
-
-If either changed, adapt `homeassistant-hrworks` in the same rollout: run its
-tests (its `AGENTS.md`; they fake rbw, so also compare the signatures against
-`homeassistant/tests/test_public_api.py` here), release it, bump it where
-`nixos-config` consumes it and update it in Home Assistant.
-
-The rbw release does not ship the Home Assistant integration. When
-`homeassistant/custom_components/` changed, install it with
-`tools/homeassistant-integration.sh` (`docs/home-assistant.md`) and restart
-Home Assistant, before updating hrworks if both changed.
 
 ## Ongoing TODOs
 
-- Every config.json option (accounts, `unlock` policy, `exclude_from_list`,
-  `tui_keybindings`, etc.) should stay configurable through the
-  home-manager module — when adding a new config option, add the matching
-  Nix option in the same change.
+- Every `config.json` option (accounts, `unlock` policy, `exclude_from_list`,
+  `tui_keybindings`, etc.) should stay configurable through the Home Manager
+  module — when adding a new config option, add the matching Nix option in
+  the same change.
 - Add V2 encryption support (Bitwarden's newer per-item/account encryption
-  scheme, server-gated by `MinimumClientVersionForV2Encryption =
-  "2025.11.0"` in `bitwarden/server`'s `Constants.cs`). Until this lands,
-  keep `BITWARDEN_CLIENT_VERSION` in `src/api.rs` below that threshold —
-  bumping it without implementing V2 encryption would make the server
-  start sending/expecting data rbw can't decrypt/encrypt correctly.
+  scheme, server-gated by `MinimumClientVersionForV2Encryption = "2025.11.0"`
+  in `bitwarden/server`'s `Constants.cs`). Until this lands, keep
+  `BITWARDEN_CLIENT_VERSION` in `src/api.rs` below that threshold — bumping
+  it without implementing V2 encryption would make the server start
+  sending/expecting data rbw can't decrypt/encrypt correctly.
