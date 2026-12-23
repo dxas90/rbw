@@ -546,10 +546,14 @@ pub fn update_send(
         existing["name"].as_str().unwrap_or_default().to_string()
     };
 
-    let notes = if let Some(n) = params.notes {
-        encrypt(&keys, &n)?
+    let notes: Option<String> = if let Some(n) = params.notes {
+        if n.is_empty() {
+            None
+        } else {
+            Some(encrypt(&keys, &n)?)
+        }
     } else {
-        existing["notes"].as_str().unwrap_or_default().to_string()
+        existing["notes"].as_str().map(str::to_string)
     };
 
     let password = if let Some(pwd) =
@@ -808,7 +812,14 @@ fn save(
     };
     let text = data["text"].as_str().unwrap_or_default();
     ensure!(text.len() <= 100_000, "Send text too long");
-    let mut body = json!({"type": send_type, "key": wrapped, "name": encrypt(&keys, name)?, "notes": encrypt(&keys, data["notes"].as_str().unwrap_or_default())?, "password": password, "maxAccessCount": data["maxAccessCount"], "expirationDate": data["expirationDate"], "deletionDate": deletion, "disabled": data["disabled"].as_bool().unwrap_or(false), "hideEmail": data["hideEmail"].as_bool().unwrap_or(true), "text": {"text": encrypt(&keys, text)?, "hidden": data["hidden"].as_bool().unwrap_or(false)}});
+    // authType: 1 = Password, 2 = None (required by vaultwarden ≥ Dec 2026)
+    let auth_type: u8 = if password.is_some() { 1 } else { 2 };
+    let mut body = json!({"type": send_type, "authType": auth_type, "key": wrapped, "name": encrypt(&keys, name)?, "notes": data["notes"].as_str().filter(|s| !s.is_empty()).map(|n| encrypt(&keys, n)).transpose()?, "password": password, "maxAccessCount": data["maxAccessCount"], "expirationDate": data["expirationDate"], "deletionDate": deletion, "disabled": data["disabled"].as_bool().unwrap_or(false), "hideEmail": data["hideEmail"].as_bool().unwrap_or(true), "text": {"text": encrypt(&keys, text)?, "hidden": data["hidden"].as_bool().unwrap_or(false)}});
+    if let Some(existing_val) = &existing {
+        if password.is_none() {
+            carry_access_control(&mut body, existing_val);
+        }
+    }
     if let Some((bytes, name)) = file {
         let encrypted = rbw::cipherstring::encrypt_file_data(&bytes, &keys)?;
         let file_name = encrypt(&keys, &name)?;
