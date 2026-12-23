@@ -622,6 +622,14 @@ pub fn update_send(
         "hideEmail": hide_email,
     });
     carry_access_control(&mut body, &existing);
+    // Override authType to reflect the actual post-update password state.
+    // carry_access_control copies the pre-update value, which is stale when
+    // the password is being added or removed.
+    if params.remove_password {
+        body["authType"] = json!(2u8); // None
+    } else if password.is_some() {
+        body["authType"] = json!(1u8); // Password
+    }
 
     if send_type == 1 {
         body["file"] = existing["file"].clone();
