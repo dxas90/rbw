@@ -420,7 +420,7 @@ pub fn create_send(
         "type": send_type,
         "key": wrapped,
         "name": encrypt(&keys, &params.name)?,
-        "notes": encrypt(&keys, params.notes.as_deref().unwrap_or_default())?,
+        "notes": params.notes.as_deref().filter(|s| !s.is_empty()).map(|n| encrypt(&keys, n)).transpose()?,
         "password": password,
         "maxAccessCount": params.max_access_count,
         "expirationDate": params.expiration_date,
