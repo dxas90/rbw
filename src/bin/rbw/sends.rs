@@ -416,8 +416,12 @@ pub fn create_send(
         SendContent::File { .. } => 1,
     };
 
+    // authType: 1 = Password, 2 = None (required by vaultwarden ≥ Dec 2026)
+    let auth_type: u8 = if password.is_some() { 1 } else { 2 };
+
     let mut body = json!({
         "type": send_type,
+        "authType": auth_type,
         "key": wrapped,
         "name": encrypt(&keys, &params.name)?,
         "notes": params.notes.as_deref().filter(|s| !s.is_empty()).map(|n| encrypt(&keys, n)).transpose()?,
