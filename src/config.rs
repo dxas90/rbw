@@ -1608,6 +1608,28 @@ impl Config {
     pub fn load() -> Result<Self> {
         let file = crate::dirs::config_file();
         let mut fh = std::fs::File::open(&file).map_err(|source| {
+            // On macOS, after the XDG migration, the config might still be in
+            // ~/Library/Application Support/rbw/. Surface a targeted hint.
+            if source.kind() == std::io::ErrorKind::NotFound {
+                if let Some(legacy) = crate::dirs::legacy_macos_config_dir() {
+                    let old = legacy.join("config.json");
+                    let old_yaml = legacy.join("config.yaml");
+                    if old.exists() || old_yaml.exists() {
+                        eprintln!(
+                            "hint: found existing rbw config in {}\n\
+                             run: mkdir -p {} && cp {}/* {}/",
+                            legacy.display(),
+                            file.parent()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default(),
+                            legacy.display(),
+                            file.parent()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default(),
+                        );
+                    }
+                }
+            }
             Error::LoadConfig {
                 source,
                 file: file.clone(),
@@ -1634,6 +1656,28 @@ impl Config {
         let file = crate::dirs::config_file();
         let mut fh =
             tokio::fs::File::open(&file).await.map_err(|source| {
+                if source.kind() == std::io::ErrorKind::NotFound {
+                    if let Some(legacy) =
+                        crate::dirs::legacy_macos_config_dir()
+                    {
+                        let old = legacy.join("config.json");
+                        let old_yaml = legacy.join("config.yaml");
+                        if old.exists() || old_yaml.exists() {
+                            eprintln!(
+                                "hint: found existing rbw config in {}\n\
+                                 run: mkdir -p {} && cp {}/* {}/",
+                                legacy.display(),
+                                file.parent()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default(),
+                                legacy.display(),
+                                file.parent()
+                                    .map(|p| p.display().to_string())
+                                    .unwrap_or_default(),
+                            );
+                        }
+                    }
+                }
                 Error::LoadConfigAsync {
                     source,
                     file: file.clone(),
@@ -1693,6 +1737,12 @@ impl Config {
                 file: file.clone(),
             }
         })?;
+        // Remove a stale config.json once config.yaml is written, since YAML
+        // takes precedence and the JSON would just be dead/confusing on disk.
+        let legacy_json = file.with_extension("json");
+        if legacy_json != file && legacy_json.exists() {
+            let _ = std::fs::remove_file(&legacy_json);
+        }
         Ok(())
     }
 

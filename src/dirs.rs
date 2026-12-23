@@ -38,6 +38,18 @@ pub fn config_file() -> std::path::PathBuf {
     config_file_in(&config_dir())
 }
 
+/// On macOS, the directory rbw used before the XDG migration (macOS
+/// Application Support). `None` on every other platform.
+#[cfg(target_os = "macos")]
+pub fn legacy_macos_config_dir() -> Option<std::path::PathBuf> {
+    directories::ProjectDirs::from("", "", &profile())
+        .map(|p| p.config_dir().to_path_buf())
+}
+#[cfg(not(target_os = "macos"))]
+pub fn legacy_macos_config_dir() -> Option<std::path::PathBuf> {
+    None
+}
+
 pub fn config_yaml_file() -> std::path::PathBuf {
     config_dir().join("config.yaml")
 }
@@ -111,28 +123,53 @@ pub fn gpg_cards_file() -> std::path::PathBuf {
     cache_dir().join("gpg-cards.json")
 }
 
+#[cfg(target_os = "macos")]
 fn config_dir() -> std::path::PathBuf {
-    let project_dirs =
-        directories::ProjectDirs::from("", "", &profile()).unwrap();
-    project_dirs.config_dir().to_path_buf()
+    xdg_base_dir("XDG_CONFIG_HOME", ".config")
 }
 
+#[cfg(not(target_os = "macos"))]
+fn config_dir() -> std::path::PathBuf {
+    directories::ProjectDirs::from("", "", &profile())
+        .unwrap()
+        .config_dir()
+        .to_path_buf()
+}
+
+#[cfg(target_os = "macos")]
 fn cache_dir() -> std::path::PathBuf {
-    let project_dirs =
-        directories::ProjectDirs::from("", "", &profile()).unwrap();
-    project_dirs.cache_dir().to_path_buf()
+    xdg_base_dir("XDG_CACHE_HOME", ".cache")
 }
 
+#[cfg(not(target_os = "macos"))]
+fn cache_dir() -> std::path::PathBuf {
+    directories::ProjectDirs::from("", "", &profile())
+        .unwrap()
+        .cache_dir()
+        .to_path_buf()
+}
+
+#[cfg(target_os = "macos")]
 fn data_dir() -> std::path::PathBuf {
-    let project_dirs =
-        directories::ProjectDirs::from("", "", &profile()).unwrap();
-    project_dirs.data_dir().to_path_buf()
+    xdg_base_dir("XDG_DATA_HOME", ".local/share")
 }
 
+#[cfg(not(target_os = "macos"))]
+fn data_dir() -> std::path::PathBuf {
+    directories::ProjectDirs::from("", "", &profile())
+        .unwrap()
+        .data_dir()
+        .to_path_buf()
+}
+
+#[cfg(target_os = "macos")]
 fn runtime_dir() -> std::path::PathBuf {
-    let project_dirs =
-        directories::ProjectDirs::from("", "", &profile()).unwrap();
-    project_dirs
+    if let Some(xdg_runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        return std::path::PathBuf::from(xdg_runtime).join(profile());
+    }
+    // No XDG_RUNTIME_DIR: fall through to session dir or temp fallback.
+    directories::ProjectDirs::from("", "", &profile())
+        .unwrap()
         .runtime_dir()
         .map(std::path::Path::to_path_buf)
         .or_else(session_runtime_dir)
@@ -145,6 +182,39 @@ fn runtime_dir() -> std::path::PathBuf {
             )
             .into()
         })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn runtime_dir() -> std::path::PathBuf {
+    directories::ProjectDirs::from("", "", &profile())
+        .unwrap()
+        .runtime_dir()
+        .map(std::path::Path::to_path_buf)
+        .or_else(session_runtime_dir)
+        .unwrap_or_else(|| {
+            format!(
+                "{}/{}-{}",
+                std::env::temp_dir().to_string_lossy(),
+                profile(),
+                rustix::process::getuid().as_raw()
+            )
+            .into()
+        })
+}
+
+// On macOS, resolve an XDG base directory: use the env var if set,
+// otherwise fall back to the XDG default under $HOME.
+#[cfg(target_os = "macos")]
+fn xdg_base_dir(env_var: &str, xdg_default: &str) -> std::path::PathBuf {
+    std::env::var_os(env_var)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .expect("$HOME is not set")
+                .join(xdg_default)
+        })
+        .join(profile())
 }
 
 // Without `XDG_RUNTIME_DIR` (cron, `ssh host rbw ...`, a system service),

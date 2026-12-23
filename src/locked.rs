@@ -149,7 +149,15 @@ impl Vec {
     }
 
     pub fn extend(&mut self, it: impl Iterator<Item = u8>) {
-        self.data.extend(it);
+        let before = self.data.len();
+        let mut count = 0usize;
+        self.data.extend(it.inspect(|_| count += 1));
+        // arrayvec silently stops at capacity; panic instead of truncating
+        assert_eq!(
+            self.data.len() - before,
+            count,
+            "locked::Vec overflow: input ({count} bytes) exceeded capacity {CAPACITY}",
+        );
     }
 
     pub fn truncate(&mut self, len: usize) {
