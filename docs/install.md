@@ -5,7 +5,7 @@
 With a working Rust toolchain, install this fork directly from Git:
 
 ```sh
-cargo install --locked --git https://github.com/pschmitt/rbw
+cargo install --locked --git https://github.com/dxas90/rbw
 ```
 
 This requires the
@@ -26,7 +26,7 @@ Verify a downloaded release with:
 
 ```sh
 sha256sum --check SHA256SUMS
-gh attestation verify rbw-<version>-<target>.tar.gz --repo pschmitt/rbw
+gh attestation verify rbw-<version>-<target>.tar.gz --repo dxas90/rbw
 ```
 
 The attestation establishes how GitHub built the published archive; it does

@@ -6,11 +6,11 @@
 
 <p align="center">
   An unofficial <a href="https://bitwarden.com/">Bitwarden</a> client for the
-  command line, the terminal and the browser.
+  command line and the terminal.
 </p>
 
 <p align="center">
-  <a href="https://build.brkn.lol/badge/rbw"><img src="https://build.brkn.lol/badge/rbw.svg" alt="circus"></a>
+  <a href="https://github.com/dxas90/rbw/actions/workflows/ci.yaml"><img src="https://github.com/dxas90/rbw/actions/workflows/ci.yaml/badge.svg" alt="CI"></a>
 </p>
 
 Bitwarden's own CLI is stateless: you unlock it and pass session keys around
@@ -23,13 +23,11 @@ timeout.
 - **CLI and TUI** for logins, cards, identities, notes and SSH keys, with
   search, TOTP, attachments, archive and trash.
 - **Multiple accounts and profiles**, including self-hosted Vaultwarden.
-- **Browser extension** for Firefox and Chromium that talks to the same agent:
-  autofill, passkeys, save prompts. See [browser/README.md](browser/README.md).
-- **Passkeys** synced, shown and usable from the CLI and the browser.
+- **Passkeys** synced, shown and usable from the CLI.
 - **Built-in SSH agent** for keys stored in the vault.
 - **Backup, import and mirroring** between accounts, in rbw and Bitwarden
-  formats, plus scheduled, unattended backups and mirrors (`rbw backup`,
-  `rbw mirror`; NixOS module and container image, see
+  formats, plus scheduled unattended backups and mirrors (`rbw backup`,
+  `rbw mirror`; NixOS module and container image — see
   [docs/auto.md](docs/auto.md)).
 - **`rbw inject` and `rbw run`** to render templates and environment files
   with secrets.
@@ -37,22 +35,19 @@ timeout.
 - **Account security**: change the master password, KDF settings or account
   key (`rbw security`), and native unlock via the desktop keyring with
   fingerprint confirmation or the Termux Android Keystore.
-- **MCP server** (`rbw mcp`) so AI agents can search and edit the vault with
-  secrets masked. See [docs/mcp.md](docs/mcp.md).
-- **Home Assistant client** for explicit, policy-checked field reads over
-  mutual TLS. See [docs/home-assistant.md](docs/home-assistant.md).
+- **MCP server** (`rbw mcp`) so AI agents can search and read the vault with
+  secrets masked — see [docs/mcp.md](docs/mcp.md).
 - **Home Manager module**.
 
 ## Install
 
 ```sh
-cargo install --locked --git https://github.com/pschmitt/rbw
+cargo install --locked --git https://github.com/dxas90/rbw
 ```
 
 You also need [`pinentry`](https://www.gnupg.org/related_software/pinentry/)
 for password prompts. Signed, attested release archives are described in
-[docs/install.md](docs/install.md); for Nix, Home Manager and the browser
-extension on NixOS see [docs/nix.md](docs/nix.md).
+[docs/install.md](docs/install.md).
 
 ## Quick start
 
@@ -76,12 +71,10 @@ rest. On bitwarden.com, run `rbw register` first
 | Topic | |
 |---|---|
 | [Installation](docs/install.md) | Cargo and release verification |
-| [Nix](docs/nix.md) | Flake, overlay, Home Manager module, browser setup |
 | [Configuration](docs/configuration.md) | `config.yaml`, accounts, aliases, profiles |
-| [Audit log](docs/audit-log.md) | Secret-free operation events and retention |
 | [Usage](docs/usage.md) | Everyday commands, search, attachments, 2FA, `rbw security` |
 | [Passkeys](docs/passkeys.md) | Counters and browser injection |
-| [Special custom fields](docs/special-custom-fields.md) | Per-item settings, item relations and Keyguard's fields kept as custom fields, and how to switch each off |
+| [Special custom fields](docs/special-custom-fields.md) | Per-item settings and Keyguard field compatibility |
 | [Organizations](docs/organizations.md) | `rbw org` and `rbw collection` |
 | [Backup and restore](docs/backup.md) | `export`, `import`, file-backed vaults |
 | [Mirroring](docs/mirror.md) | Copying vaults between accounts |
@@ -92,10 +85,9 @@ rest. On bitwarden.com, run `rbw register` first
 | [SSH agent](docs/ssh-agent.md) | Using vault SSH keys |
 | [GPG keys as smartcards](docs/gpg.md) | Signing and decrypting with vault GPG keys through a virtual OpenPGP card |
 | [Remote field API](docs/remote-api.md) | Authenticated, per-field access for remote clients |
-| [Home Assistant](docs/home-assistant.md) | Install the custom integration and use its async client API |
+| [Audit log](docs/audit-log.md) | Secret-free operation events and retention |
 | [Termux](docs/termux.md) | Android Keystore unlock |
 | [Desktop unlock](docs/desktop-unlock.md) | Secret Service and fingerprint confirmation |
-| [Browser extension](browser/README.md) | Firefox and Chromium |
-| [Browser integration](docs/browser.md) | Native messaging, passkeys and autofill in the extension |
-| [Remote browser mode](docs/remote-browser.md) | The extension over a direct HTTPS connection |
 | [Changelog](CHANGELOG.md) | |
+</content>
+</invoke>

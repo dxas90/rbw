@@ -19,7 +19,7 @@ It ships two ways:
 | | How the jobs run |
 |---|---|
 | NixOS module (`nixosModules.auto`) | `services.rbw`: sandboxed systemd units and timers, credentials via `LoadCredential` |
-| Container image `ghcr.io/pschmitt/rbw-auto` | rbw as the entrypoint, cron for schedules, credentials as mounted files (Docker secrets) |
+| Container image `ghcr.io/dxas90/rbw-auto` | rbw as the entrypoint, cron for schedules, credentials as mounted files (Docker secrets) |
 
 ## Accounts and credentials
 
@@ -72,7 +72,7 @@ docker run --rm \
   -v rbw-state:/root/.local/share/rbw \
   -v ./data:/data \
   -v ./secrets:/run/secrets:ro \
-  ghcr.io/pschmitt/rbw-auto:latest \
+  ghcr.io/dxas90/rbw-auto:latest \
   --account personal backup /data --retention-days 30 \
   --passphrase-file /run/secrets/backup-passphrase
 ```
@@ -87,12 +87,12 @@ with a user field) at `/etc/cron.d/rbw`:
 ```
 
 ```shell
-docker run -d --entrypoint cron ... ghcr.io/pschmitt/rbw-auto:latest -f
+docker run -d --entrypoint cron ... ghcr.io/dxas90/rbw-auto:latest -f
 ```
 
 [auto/docker-compose.yaml](../auto/docker-compose.yaml) is a complete
 example with Docker secrets. The image is built from
-[auto/Dockerfile](../auto/Dockerfile) on top of `ghcr.io/pschmitt/rbw` and
+[auto/Dockerfile](https://github.com/dxas90/rbw/blob/main/auto/Dockerfile) on top of `ghcr.io/dxas90/rbw` and
 carries rbw's version.
 
 ## Backups
