@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2.57.1] - 2026-12-23
+
+### Fixed
+
+* Send create and edit now include the required `authType` field, fixing
+  HTTP 422 errors against vaultwarden servers updated in December 2026.
+* Send edit no longer sends an empty string for `notes` when the existing
+  send has no notes, which caused a "invalid cipherstring" decrypt error
+  on the next read.
+* Send edit with `--remove-password` correctly sets `authType` to `None`
+  instead of carrying over the previous `Password` value.
+
 ## [2.57.0] - 2026-12-14
 
 ### Changed
