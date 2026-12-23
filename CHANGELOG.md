@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2.57.2] - 2026-12-23
+
+### Changed
+
+* Clean up documentation and remove stale upstream references.
+
 ## [2.57.1] - 2026-12-23
 
 ### Fixed
