@@ -57,11 +57,13 @@ else
   tar_bin=tar
 fi
 "$tar_bin" --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
-  --owner=0 --group=0 --numeric-owner -cf - "$pkg" |
+  --owner=0 --group=0 --numeric-owner \
+  --transform "s,^$pkg/,," \
+  -cf - "$pkg" |
   gzip -n -9 > "$pkg.tar.gz"
 gzip -t "$pkg.tar.gz"
 "$tar_bin" -tzf "$pkg.tar.gz" > "$pkg.contents"
-grep -Fqx "$pkg/rbw" "$pkg.contents"
-grep -Fqx "$pkg/rbw-agent" "$pkg.contents"
+grep -Fqx "rbw" "$pkg.contents"
+grep -Fqx "rbw-agent" "$pkg.contents"
 
 # vim: set ft=sh et ts=2 sw=2 :
