@@ -611,41 +611,6 @@ pub fn termux_remove(yes: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod termux_detection_tests {
-    use super::{is_android_app_prefix, termux_environment};
-
-    #[test]
-    fn stock_and_fork_prefixes_are_termux() {
-        for prefix in [
-            "/data/data/com.termux/files/usr",
-            "/data/data/dev.pschmitt.termux/files/usr",
-            "/data/user/10/dev.pschmitt.termux/files/usr/",
-        ] {
-            assert!(is_android_app_prefix(prefix), "{prefix}");
-        }
-    }
-
-    #[test]
-    fn other_prefixes_are_not_termux() {
-        for prefix in ["/usr", "/nix/store/x", "/data/data/app/files"] {
-            assert!(!is_android_app_prefix(prefix), "{prefix}");
-        }
-    }
-
-    #[test]
-    fn fork_variables_count_without_termux_version() {
-        assert!(termux_environment(false, None, None, true));
-        assert!(termux_environment(
-            false,
-            None,
-            Some("/data/data/dev.pschmitt.termux/files/usr"),
-            false
-        ));
-        assert!(!termux_environment(false, Some("/usr"), Some(""), false));
-    }
-}
-
 /// Enroll a connected `YubiKey` for HMAC-secret vault unlock.
 /// Derives the master keys from the master password and wraps them with a
 /// key bound to the `YubiKey`'s HMAC-secret extension.
@@ -713,4 +678,39 @@ pub fn yubikey_enroll(
         "\nAdd `unlock.yubikey: true` to your account config to enable automatic YubiKey unlock."
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod termux_detection_tests {
+    use super::{is_android_app_prefix, termux_environment};
+
+    #[test]
+    fn stock_and_fork_prefixes_are_termux() {
+        for prefix in [
+            "/data/data/com.termux/files/usr",
+            "/data/data/dev.pschmitt.termux/files/usr",
+            "/data/user/10/dev.pschmitt.termux/files/usr/",
+        ] {
+            assert!(is_android_app_prefix(prefix), "{prefix}");
+        }
+    }
+
+    #[test]
+    fn other_prefixes_are_not_termux() {
+        for prefix in ["/usr", "/nix/store/x", "/data/data/app/files"] {
+            assert!(!is_android_app_prefix(prefix), "{prefix}");
+        }
+    }
+
+    #[test]
+    fn fork_variables_count_without_termux_version() {
+        assert!(termux_environment(false, None, None, true));
+        assert!(termux_environment(
+            false,
+            None,
+            Some("/data/data/dev.pschmitt.termux/files/usr"),
+            false
+        ));
+        assert!(!termux_environment(false, Some("/usr"), Some(""), false));
+    }
 }
