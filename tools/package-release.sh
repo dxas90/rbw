@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package a release build of TARGET as rbw-VERSION-TARGET.tar.gz (binaries,
+# Package a release build of TARGET as rbw_VERSION_OS_ARCH.tar.gz (binaries,
 # license, README and shell completions), reproducibly (SOURCE_DATE_EPOCH).
 #
 #   tools/package-release.sh TARGET
@@ -8,7 +8,18 @@ set -euo pipefail
 
 target="${1:?usage: package-release.sh TARGET}"
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
-pkg="rbw-${version}-${target}"
+
+case "$target" in
+  x86_64-unknown-linux-gnu)   chezmoi_os=linux;  chezmoi_arch=amd64 ;;
+  aarch64-unknown-linux-gnu)  chezmoi_os=linux;  chezmoi_arch=arm64 ;;
+  x86_64-apple-darwin)        chezmoi_os=darwin; chezmoi_arch=amd64 ;;
+  aarch64-apple-darwin)       chezmoi_os=darwin; chezmoi_arch=arm64 ;;
+  x86_64-pc-windows-msvc)     chezmoi_os=windows; chezmoi_arch=amd64 ;;
+  aarch64-pc-windows-msvc)    chezmoi_os=windows; chezmoi_arch=arm64 ;;
+  *) echo "Unknown target: $target" >&2; exit 1 ;;
+esac
+
+pkg="rbw_${version}_${chezmoi_os}_${chezmoi_arch}"
 bin="target/${target}/release/rbw"
 
 mkdir "$pkg"
