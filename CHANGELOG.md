@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2.57.3] - 2026-12-25
+
+### Changed
+
+* Release artifacts are now named `rbw_VERSION_OS_ARCH.tar.gz` following
+  chezmoi's naming convention (OS: darwin/linux/windows, ARCH: amd64/arm64).
+
 ## [2.57.2] - 2026-12-23
 
 ### Changed
