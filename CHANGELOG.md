@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [2.57.4] - 2026-12-25
+
+### Changed
+
+* Update dependencies: base32 1.0, tokio 1.55, uuid 1.30, zbus 6.8, and others
+  via Renovate automated PRs.
+
 ## [2.57.3] - 2026-12-25
 
 ### Changed
